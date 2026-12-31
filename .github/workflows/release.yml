@@ -9,7 +9,7 @@ on:
       tag:
         description: 'Release tag'
         required: false
-        default: 'v1.0.2'
+        default: 'v1.0.3'
 
 jobs:
   build:
@@ -56,7 +56,7 @@ jobs:
         env:
           NO_STRIP: 'true'
           APPIMAGE_EXTRACT_AND_RUN: '1'
-        run: npx -y @tauri-apps/cli@2 build ${{ matrix.args }}
+        run: npx -y @tauri-apps/cli@2 build --features custom-protocol ${{ matrix.args }}
 
       - name: Collect Windows packages
         if: matrix.id == 'windows-x64'
@@ -129,7 +129,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
-            TAG="${{ inputs.tag || 'v1.0.2' }}"
+            TAG="${{ inputs.tag || 'v1.0.3' }}"
           fi
           echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
           (cd all-assets && sha256sum * > SHA256SUMS.txt)
@@ -140,8 +140,9 @@ jobs:
 
           ### 更新内容
 
-          * **夕泡泡开心特效改为「阿咬」**：替换原先的四芒星，还原墨黑圆顶垂吻头部、三枚暖橙光晕白点、上唇垂涎口水丝、白胸天蓝三横纹、四只小短柱腿、青红脊边及胯侧白墨云纹（WebGL GPU / CPU 双后端同步）。
-          * **祀泡泡开心特效改为「梅花」**：替换原先的四芒星，改为左右轻旋飘起的五瓣红梅（渐变粉红圆瓣、瓣间浅折痕、金黄花蕊与五点花药、贴纸白边与墨线轮廓，WebGL GPU / CPU 双后端同步）。
+          * **修复启动报错 `Could not connect to 127.0.0.1: Connection refused`**：在 `Cargo.toml` 默认启用 `custom-protocol`（`tauri/custom-protocol`）特性，修复发布二进制误进入 dev 模式访问本地开发端口的问题，确保前端页面、着色器与音效资源完整内嵌进可执行文件、离线开箱即用。
+          * **夕泡泡开心特效改为「阿咬」**：按官方参考重绘为两只左右浮起的小阿咬（墨黑圆顶垂吻、三枚暖橙光晕白点、垂涎口水丝、白胸三道天蓝横纹、四只小短柱腿、青红脊边及胯侧白墨云纹，WebGL GPU / CPU 双后端同步）。
+          * **祀泡泡开心特效改为「梅花」**：替换为左右轻旋飘起的五瓣红梅（渐变粉红圆瓣、瓣间浅折痕、金黄花蕊与五点花药、贴纸白边与墨线轮廓，WebGL GPU / CPU 双后端同步）。
           * **夕泡泡腰身花纹改为真 3D 阳刻浮雕**：移除原阴刻实色底带，改为在深灰身躯上直接凸起香槟金阳刻回纹，在 3D SDF 中加入真实凸起高度与倒角受光并采用环腰弧长映射，各视角与拉长豆形态均无拉伸且与背刺零穿模。
           * **预览图与九宫格 GIF 更新**：同步重新导出夕泡泡与祀泡泡的 12 宫格预览图、3×3 动态九宫格 GIF 及应用图标。
 

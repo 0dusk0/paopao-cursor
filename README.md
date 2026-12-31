@@ -109,7 +109,7 @@ npx -y @tauri-apps/cli@2 build
 开发模式热运行：
 
 ```bash
-npx -y @tauri-apps/cli@2 dev
+npx -y @tauri-apps/cli@2 dev --no-default-features
 ```
 
 ### 4. 离线导出动态九宫格 GIF 与 12 宫格静态预览图

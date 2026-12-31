@@ -1,9 +1,13 @@
 [package]
 name = "paopao-cursor"
-version = "1.0.2"
+version = "1.0.3"
 description = "Paopao Cursor"
 authors = ["dusk"]
 edition = "2021"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
 
 [lib]
 name = "paopao_cursor_lib"
