@@ -21,6 +21,11 @@ if (!isTauri) {
       store.set({ paopao: PAOPAO_LIST[idx] });
     };
   }
+} else {
+  const nav = performance.getEntriesByType('navigation')[0];
+  if (!nav || nav.type !== 'reload') {
+    store.set({ enabled: true });
+  }
 }
 
 const audio = new PaopaoAudioEngine('./assets/audio');
@@ -93,12 +98,23 @@ function getBounds() {
 store.on(syncSettingsToRuntime);
 syncSettingsToRuntime(store.now);
 
+let gotFirstInput = false;
+
 if (isTauri) {
-  store.listen('input', (p) => {
+  Promise.resolve(store.listen('input', (p) => {
     if (!p) return;
-    const dpr = p.dpr || window.devicePixelRatio || 1;
-    input.cursorX = p.x / dpr;
-    input.cursorY = p.y / dpr;
+    if (p.width > 0 && p.height > 0 && window.innerWidth > 0 && window.innerHeight > 0) {
+      input.cursorX = ((p.x - (p.originX || 0)) / p.width) * window.innerWidth;
+      input.cursorY = ((p.y - (p.originY || 0)) / p.height) * window.innerHeight;
+    } else {
+      const dpr = p.dpr || window.devicePixelRatio || 1;
+      input.cursorX = p.x / dpr;
+      input.cursorY = p.y / dpr;
+    }
+    if (!gotFirstInput) {
+      gotFirstInput = true;
+      controller.reset(input.cursorX, input.cursorY);
+    }
     input.textCursor = !!p.textCursor;
     input.fullscreen = !!p.fullscreen;
     input.covered = !!p.covered;
@@ -117,8 +133,10 @@ if (isTauri) {
     if (rightDown && !prevRight) { input.rightClicked = true; lastClickMs = performance.now(); }
     prevButtons = btns;
 
-    if (p.wheel) input.scrollDelta += p.wheel;
-  });
+    if (p.wheel) input.scrollDelta = Math.max(-2.0, Math.min(2.0, input.scrollDelta + p.wheel));
+  })).then(() => {
+    store.invoke('overlay_ready').catch(() => {});
+  }).catch(() => {});
 
   store.listen('demo', (p) => {
     if (p?.clip) controller.triggerDemo(p.clip, p.duration || 2.6);

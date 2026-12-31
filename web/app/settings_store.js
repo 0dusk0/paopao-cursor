@@ -124,11 +124,18 @@ export function createSettingsStore() {
     return () => listeners.delete(fn);
   }
 
+  const isTauriEnv = typeof window !== 'undefined' && !!(
+    window.__TAURI__?.core?.invoke ||
+    window.__TAURI_INTERNALS__ ||
+    window.location.protocol === 'tauri:' ||
+    window.location.hostname === 'tauri.localhost'
+  );
+
   return {
     get now() { return state; },
     set,
     on,
-    isTauri: !!tauri?.core?.invoke,
+    isTauri: isTauriEnv,
     invoke(cmd, args) {
       if (!tauri?.core?.invoke) return Promise.resolve(null);
       return tauri.core.invoke(cmd, args);

@@ -6,7 +6,10 @@ use std::sync::Arc;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WindowEvent};
+use tauri::window::Color;
+#[cfg(not(target_os = "linux"))]
+use tauri::{PhysicalPosition, PhysicalSize};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
 struct AppRuntimeState {
     bridge: Arc<BridgeShared>,
@@ -23,6 +26,11 @@ fn sync_runtime_flags(
 ) {
     let hide_os_cursor = enabled && !keep_pointer;
     pointer::forward_gnome_flags(&state.bridge, hide_os_cursor, hotkey);
+}
+
+#[tauri::command]
+fn overlay_ready(app: AppHandle, state: State<'_, AppRuntimeState>) {
+    pointer::emit_initial_snapshot(&app, &state.bridge);
 }
 
 #[tauri::command]
@@ -48,16 +56,235 @@ fn show_dashboard(app: &AppHandle) {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn apply_empty_input_region_recursive(widget: &gtk::Widget) {
+    use gtk::prelude::*;
+    let empty = cairo::Region::create();
+    widget.input_shape_combine_region(Some(&empty));
+    if let Some(gdk_win) = widget.window() {
+        gdk_win.input_shape_combine_region(&empty, 0, 0);
+    }
+    if let Ok(container) = widget.clone().downcast::<gtk::Container>() {
+        container.foreach(|child| {
+            apply_empty_input_region_recursive(child);
+        });
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn setup_overlay_native(overlay: &tauri::WebviewWindow) {
+    use gdk::prelude::*;
+    use gtk::prelude::*;
+    use webkit2gtk::WebViewExt;
+
+    let Ok(gtk_win) = overlay.gtk_window() else {
+        let _ = overlay.show();
+        return;
+    };
+
+    let css = gtk::CssProvider::new();
+    let _ = css.load_from_data(
+        b"window, window.background, box, viewport, fixed { background-color: rgba(0,0,0,0); background: transparent; background-image: none; border: none; box-shadow: none; }",
+    );
+    gtk_win.style_context().add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_USER);
+
+    if !gtk_win.is_realized() {
+        if let Some(screen) = gtk::prelude::WidgetExt::screen(&gtk_win) {
+            if let Some(visual) = screen.rgba_visual() {
+                gtk_win.set_visual(Some(&visual));
+            }
+        }
+    }
+    gtk_win.set_app_paintable(true);
+    gtk_win.set_decorated(false);
+    gtk_win.set_accept_focus(false);
+    gtk_win.set_focus_on_map(false);
+    gtk_win.set_skip_taskbar_hint(true);
+    gtk_win.set_skip_pager_hint(true);
+    gtk_win.set_keep_above(true);
+    gtk_win.stick();
+    gtk_win.set_resizable(false);
+
+    gtk_win.connect_draw(|_, cr| {
+        cr.set_operator(cairo::Operator::Clear);
+        let _ = cr.paint();
+        glib::Propagation::Proceed
+    });
+
+    let mut gx = 0i32;
+    let mut gy = 0i32;
+    let mut gw = 1920i32;
+    let mut gh = 1080i32;
+    if let Some(display) = gdk::Display::default() {
+        let n = display.n_monitors();
+        if n > 0 {
+            let mut min_x = i32::MAX;
+            let mut min_y = i32::MAX;
+            let mut max_x = i32::MIN;
+            let mut max_y = i32::MIN;
+            for i in 0..n {
+                if let Some(mon) = display.monitor(i) {
+                    let geo = mon.geometry();
+                    min_x = min_x.min(geo.x());
+                    min_y = min_y.min(geo.y());
+                    max_x = max_x.max(geo.x() + geo.width());
+                    max_y = max_y.max(geo.y() + geo.height());
+                }
+            }
+            if max_x > min_x && max_y > min_y {
+                gx = min_x;
+                gy = min_y;
+                gw = max_x - min_x;
+                gh = max_y - min_y;
+            }
+        }
+    }
+
+    gtk_win.set_default_size(gw, gh);
+    gtk_win.set_size_request(gw, gh);
+    gtk_win.realize();
+
+    if let Some(gdk_win) = gtk_win.window() {
+        if gdk_win.display().backend().is_x11() {
+            gdk_win.set_override_redirect(true);
+        }
+        let empty = cairo::Region::create();
+        gdk_win.input_shape_combine_region(&empty, 0, 0);
+    }
+
+    apply_empty_input_region_recursive(gtk_win.upcast_ref::<gtk::Widget>());
+
+    let _ = overlay.with_webview(move |wv| {
+        let webview = wv.inner();
+        let rgba = gdk::RGBA::new(0.0, 0.0, 0.0, 0.0);
+        webview.set_background_color(&rgba);
+        let empty = cairo::Region::create();
+        webview.input_shape_combine_region(Some(&empty));
+        if let Some(w) = webview.window() {
+            w.input_shape_combine_region(&empty, 0, 0);
+        }
+        webview.connect_realize(|w| {
+            let empty = cairo::Region::create();
+            w.input_shape_combine_region(Some(&empty));
+            if let Some(gw) = w.window() {
+                gw.input_shape_combine_region(&empty, 0, 0);
+            }
+        });
+        webview.connect_size_allocate(|w, _| {
+            let empty = cairo::Region::create();
+            w.input_shape_combine_region(Some(&empty));
+            if let Some(gw) = w.window() {
+                gw.input_shape_combine_region(&empty, 0, 0);
+            }
+        });
+    });
+
+    gtk_win.connect_map_event(|w, _| {
+        apply_empty_input_region_recursive(w.upcast_ref::<gtk::Widget>());
+        glib::Propagation::Proceed
+    });
+    gtk_win.connect_size_allocate(|w, _| {
+        apply_empty_input_region_recursive(w.upcast_ref::<gtk::Widget>());
+    });
+
+    gtk_win.move_(gx, gy);
+    gtk_win.resize(gw, gh);
+    gtk_win.show_all();
+    gtk_win.move_(gx, gy);
+    gtk_win.resize(gw, gh);
+    apply_empty_input_region_recursive(gtk_win.upcast_ref::<gtk::Widget>());
+    let _ = overlay.set_ignore_cursor_events(true);
+
+    let win_delayed = gtk_win.clone();
+    let overlay_delayed = overlay.clone();
+    glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || {
+        apply_empty_input_region_recursive(win_delayed.upcast_ref::<gtk::Widget>());
+        if let Some(gdk_win) = win_delayed.window() {
+            gdk_win.raise();
+        }
+        let _ = overlay_delayed.set_ignore_cursor_events(true);
+    });
+    let win_delayed2 = gtk_win.clone();
+    let overlay_delayed2 = overlay.clone();
+    glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || {
+        apply_empty_input_region_recursive(win_delayed2.upcast_ref::<gtk::Widget>());
+        let _ = overlay_delayed2.set_ignore_cursor_events(true);
+    });
+}
+
+#[cfg(target_os = "windows")]
+fn setup_overlay_native(overlay: &tauri::WebviewWindow) {
+    use std::ffi::c_void;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetSystemMetrics(n_index: i32) -> i32;
+        fn GetWindowLongPtrW(hwnd: *mut c_void, n_index: i32) -> isize;
+        fn SetWindowLongPtrW(hwnd: *mut c_void, n_index: i32, dw_new_long: isize) -> isize;
+        fn SetWindowPos(
+            hwnd: *mut c_void,
+            hwnd_insert_after: *mut c_void,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: u32,
+        ) -> i32;
+    }
+
+    let (vx, vy, vw, vh) = unsafe {
+        let x = GetSystemMetrics(76);
+        let y = GetSystemMetrics(77);
+        let w = GetSystemMetrics(78).max(GetSystemMetrics(0)).max(1);
+        let h = GetSystemMetrics(79).max(GetSystemMetrics(1)).max(1);
+        (x, y, w, h)
+    };
+
+    let _ = overlay.set_position(PhysicalPosition::new(vx, vy));
+    let _ = overlay.set_size(PhysicalSize::new(vw as u32, vh as u32));
+    let _ = overlay.set_always_on_top(true);
+    let _ = overlay.set_ignore_cursor_events(true);
+
+    if let Ok(hwnd) = overlay.hwnd() {
+        let raw = hwnd.0 as *mut c_void;
+        unsafe {
+            let ex = GetWindowLongPtrW(raw, -20);
+            let next = ex | 0x00000080 | 0x08000000;
+            SetWindowLongPtrW(raw, -20, next);
+            SetWindowPos(
+                raw,
+                (-1isize) as *mut c_void,
+                vx,
+                vy,
+                vw,
+                vh,
+                0x0010 | 0x0020 | 0x0040,
+            );
+        }
+    }
+    let _ = overlay.show();
+    let _ = overlay.set_always_on_top(true);
+    let _ = overlay.set_ignore_cursor_events(true);
+}
+
+#[cfg(target_os = "macos")]
+fn setup_overlay_native(overlay: &tauri::WebviewWindow) {
+    if let Ok(Some(mon)) = overlay.primary_monitor() {
+        let pos = mon.position();
+        let sz = mon.size();
+        let _ = overlay.set_position(PhysicalPosition::new(pos.x, pos.y));
+        let _ = overlay.set_size(PhysicalSize::new(sz.width, sz.height));
+    }
+    let _ = overlay.set_always_on_top(true);
+    let _ = overlay.set_visible_on_all_workspaces(true);
+    let _ = overlay.set_ignore_cursor_events(true);
+    let _ = overlay.show();
+}
+
 fn setup_overlay(app: &AppHandle) {
     if let Some(overlay) = app.get_webview_window("overlay") {
-        if let Ok(Some(mon)) = overlay.primary_monitor() {
-            let pos = mon.position();
-            let sz = mon.size();
-            let _ = overlay.set_position(PhysicalPosition::new(pos.x, pos.y));
-            let _ = overlay.set_size(PhysicalSize::new(sz.width, sz.height));
-        }
-        let _ = overlay.set_always_on_top(true);
-        let _ = overlay.set_ignore_cursor_events(true);
+        let _ = overlay.set_background_color(Some(Color(0, 0, 0, 0)));
+        setup_overlay_native(&overlay);
     }
 }
 
@@ -138,6 +365,7 @@ pub fn run() {
         .manage(AppRuntimeState { bridge })
         .invoke_handler(tauri::generate_handler![
             sync_runtime_flags,
+            overlay_ready,
             get_bridge_status,
             install_gnome_extension,
             quit_app,
