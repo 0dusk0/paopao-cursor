@@ -38,7 +38,6 @@ impl Applied {
     }
 }
 
-// One writer keeps Hide/Hotkey calls ordered. watch retains requests made before Ready.
 pub async fn sync(conn: zbus::Connection, mut rx: watch::Receiver<Desired>) {
     let mut applied = Applied::default();
     loop {
@@ -112,7 +111,6 @@ fn replay_only_unconfirmed_changes_and_resync_on_reconnect() {
     assert_eq!(sent.pending(&state), (true, true));
 }
 
-// This test starts its own bus. Never claim org.gnome.Shell on the user's session.
 #[cfg(test)]
 mod integration {
     use super::*;

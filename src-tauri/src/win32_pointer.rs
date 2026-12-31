@@ -15,7 +15,6 @@ use windows_sys::Win32::{
 
 static WHEEL: AtomicI32 = AtomicI32::new(0);
 
-// The callback never consumes input or performs IPC on the hook thread.
 unsafe extern "system" fn mouse(code: i32, msg: usize, data: isize) -> isize {
     if code == HC_ACTION as i32 && msg == WM_MOUSEWHEEL as usize {
         let delta = ((*(data as *const MSLLHOOKSTRUCT)).mouseData >> 16) as i16;

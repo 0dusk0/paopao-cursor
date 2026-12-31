@@ -78,7 +78,6 @@ export default class PaopaoCursorExtension extends Extension {
   }
 
   _findOverlay(owner) {
-    // Only configure a Wayland window owned by the process holding the app's bus name.
     const bus = Gio.DBus.session;
     bus.call('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
       'GetConnectionUnixProcessID', new GLib.Variant('(s)', [owner]),
@@ -99,7 +98,6 @@ export default class PaopaoCursorExtension extends Extension {
           win.stick();
           win.move_frame(false, 0, 0);
         };
-        // The app can acquire its bus name before the window is mapped.
         this._overlayWindows = global.window_manager.connect('map', (_manager, actor) => {
           arrange(actor.meta_window);
         });
@@ -133,7 +131,11 @@ export default class PaopaoCursorExtension extends Extension {
     this._last = Date.now();
     const t = this._tracker;
     const [x, y, mods] = global.get_pointer();
-    const buttons = (mods >> 8) & 7;
+    const raw = (mods >> 8) & 7;
+    const isWayland = typeof Meta.is_wayland_compositor === 'function'
+      ? Meta.is_wayland_compositor()
+      : true;
+    const buttons = isWayland ? (raw & 1) | ((raw & 4) >> 1) | ((raw & 2) << 1) : raw;
     let hotY = 0;
     let sprH = 0;
     try {
@@ -147,8 +149,6 @@ export default class PaopaoCursorExtension extends Extension {
     }
     const covered = this._covered(x, y) ? 1 : 0;
     const full = this._isFullscreen() ? 1 : 0;
-    // Wayland toplevels are positioned by Mutter. Use the actual canvas origin
-    // so the marker stays under the pointer even below the Shell top bar.
     const bounds = this._overlay?.get_frame_rect();
     const now = [
       Math.round(x), Math.round(y),

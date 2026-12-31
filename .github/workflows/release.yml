@@ -9,7 +9,7 @@ on:
       tag:
         description: 'Release tag'
         required: false
-        default: 'v1.0.5'
+        default: 'v1.0.6'
 
 jobs:
   build:
@@ -136,7 +136,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
-            TAG="${{ inputs.tag || 'v1.0.5' }}"
+            TAG="${{ inputs.tag || 'v1.0.6' }}"
           fi
           echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
           (cd all-assets && sha256sum * > SHA256SUMS.txt)
@@ -149,9 +149,8 @@ jobs:
 
           ## 本次更新
 
-          * 修复原生 GNOME Wayland 悬浮窗的置顶、点击穿透及指针坐标对齐。请更新随应用提供的 GNOME 扩展，首次安装后可能需要重新登录。
-          * Wayland 会话缺少托盘服务时，关闭控制面板即退出，避免旧版托盘回退触发 GTK 缩放警告。
-          * 仅使用会话提供的 X11 显示器，纯 Wayland 会话可直接启动。已有 XWayland 时可用 `GDK_BACKEND=wayland` 显式选择原生 Wayland。
+          * 修复 GNOME Wayland 下中键与右键映射反转的问题（右键扑跳、中键拉长豆）。请更新随应用提供的 GNOME 扩展，更新后需注销并重新登录生效。
+          * 保留 v1.0.5 的原生 GNOME Wayland 悬浮窗置顶、点击穿透及指针坐标对齐改进。
 
           ## 核心特性
 

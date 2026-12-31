@@ -14,7 +14,6 @@ fn main() {
             && std::env::var_os("WAYLAND_DISPLAY").is_some()
             && std::env::var_os("DISPLAY").is_some()
         {
-            // Retain the XWayland path when this session actually supplies it.
             std::env::set_var("GDK_BACKEND", "x11");
         }
     }

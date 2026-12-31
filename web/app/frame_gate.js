@@ -1,4 +1,3 @@
-// Keep the deadline on the requested time grid even on e.g. 144 Hz displays.
 export function createFrameGate() {
   let next = -Infinity;
   let previousCap;

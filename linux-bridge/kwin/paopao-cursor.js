@@ -11,7 +11,6 @@ function tell() {
   const f = w && w.fullScreen && w.frameGeometry;
   const hidden = ['overview', 'windowview', 'desktopgrid'].some((e) => typeof workspace.isEffectActive === "function" && workspace.isEffectActive(e));
   const full = f && p.x >= f.x && p.y >= f.y && p.x < f.x + f.width && p.y < f.y + f.height;
-  // -1 keeps the last native button state when the scripting API lacks it.
   const qt = workspace.mouseButtons;
   const buttons = typeof qt === 'number' ? (qt & 1) | ((qt & 4) >> 1) | ((qt & 2) << 1) : -1;
   callDBus(APP, '/', APP, 'At', [
@@ -29,7 +28,6 @@ workspace.cursorPosChanged.connect(() => {
   else if (!rest.active) rest.start();
 });
 beat.interval = 500;
-// Stop the position timer and release the shortcut even if the app crashed.
 beat.timeout.connect(() => {
   callDBus('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
     'NameHasOwner', APP, (running) => {

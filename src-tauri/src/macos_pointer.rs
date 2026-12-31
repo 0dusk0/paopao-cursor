@@ -64,9 +64,8 @@ extern "C" {
     fn CFRelease(cf: *const c_void);
 }
 
-// Only inspect bounds of the frontmost ordinary window on the overlay display.
 unsafe fn fullscreen(screen: &Rect) -> bool {
-    let list = CGWindowListCopyWindowInfo(1 | 16, 0); // on-screen, exclude desktop
+    let list = CGWindowListCopyWindowInfo(1 | 16, 0);
     if list.is_null() {
         return false;
     }
@@ -168,7 +167,6 @@ unsafe extern "C" fn scroll(
     _: *mut c_void,
 ) -> *mut c_void {
     if kind == SCROLL && !event.is_null() {
-        // Continuous trackpad events carry points (96 is pointDeltaAxis1).
         let delta = if CGEventGetIntegerValueField(event, 88) != 0 {
             CGEventGetIntegerValueField(event, 96)
         } else {
@@ -183,7 +181,6 @@ unsafe extern "C" fn scroll(
 
 fn listen() {
     unsafe {
-        // Session tap, listen only, scroll events only.
         let tap = CGEventTapCreate(1, 0, 1, 1 << SCROLL, scroll, null_mut());
         if tap.is_null() {
             eprintln!("Scroll event tap unavailable. Check Input Monitoring permission.");
@@ -209,7 +206,6 @@ pub fn spawn(app: AppHandle, shared: Arc<BridgeShared>) {
         app,
         shared,
         move || {
-            // Check the D key only while Option and Shift are the active modifiers.
             let down = unsafe {
                 CGEventSourceFlagsState(1) & 0x1e0000 == 0x0a0000 && CGEventSourceKeyState(1, 2)
             };

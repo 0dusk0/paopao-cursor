@@ -131,3 +131,38 @@ test('KWin releases its script after the desktop app exits', () => {
   assert.equal(beat.active, false);
   assert.deepEqual(calls.at(-1).slice(-2), ['unloadScript', 'paopao-cursor']);
 });
+
+test('GNOME extension swaps Mutter Wayland right/middle masks and keeps X11 order', () => {
+  const src = readFileSync(new URL('../linux-bridge/gnome-extension/extension.js', import.meta.url), 'utf8')
+    .replace(/^import\s+.*$/gm, '')
+    .replace('export default class PaopaoCursorExtension', 'class PaopaoCursorExtension')
+    + '\nPaopaoCursorExtension;';
+  const check = (Meta, cases) => {
+    for (const [mods, expected] of cases) {
+      let sent;
+      const Ext = runInNewContext(src, {
+        Clutter: {}, Gio: {}, GLib: {}, Meta, Shell: { ActionMode: { NORMAL: 1 } },
+        Main: { actionMode: 1, layoutManager: { uiGroup: { get_children: () => [] } } },
+        Extension: class {},
+        global: {
+          get_pointer: () => [100, 200, mods],
+          screen_width: 1920,
+          screen_height: 1080,
+          display: { focus_window: null },
+          stage: { get_actor_at_pos: () => null },
+          top_window_group: null,
+        },
+      });
+      const ext = new Ext();
+      ext._tracker = {};
+      ext._told = '';
+      ext._call = (what, text) => { if (what === 'At') sent = text; };
+      ext._tell();
+      assert.equal(Number(sent.split(' ')[7]), expected);
+    }
+  };
+  const waylandCases = [[0, 0], [0x100, 1], [0x200, 4], [0x400, 2], [0x700, 7]];
+  check({}, waylandCases);
+  check({ is_wayland_compositor: () => true }, waylandCases);
+  check({ is_wayland_compositor: () => false }, [[0, 0], [0x100, 1], [0x200, 2], [0x400, 4], [0x700, 7]]);
+});

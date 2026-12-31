@@ -147,8 +147,6 @@ fn setup_overlay_native(overlay: &tauri::WebviewWindow) {
     gtk_win.set_default_size(gw, gh);
     gtk_win.set_size_request(gw, gh);
     if gtk_win.display().backend().is_wayland() {
-        // GTK can regenerate a toplevel input region while updating client-side
-        // decorations. Set the empty region before each frame is committed.
         gtk_win.connect_draw(|w, _| {
             if let Some(surface) = w.window() {
                 surface.input_shape_combine_region(&cairo::Region::create(), 0, 0);
@@ -395,8 +393,6 @@ fn can_use_tray() -> bool {
         return true;
     }
 
-    // Without a watcher, libayatana-appindicator falls back to GtkStatusIcon,
-    // whose widget and scale-factor handling require X11.
     let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
         return false;
     };

@@ -96,7 +96,6 @@ impl Desktop {
     }
 }
 
-// Grab only the advertised shortcut. Leave GNOME and KDE bindings to their bridges.
 pub fn bind_toggle(conn: &impl Connection, root: Window) -> Option<u8> {
     use x11rb::protocol::xproto::{GrabMode, ModMask};
     let desktop = std::env::var("XDG_CURRENT_DESKTOP")
