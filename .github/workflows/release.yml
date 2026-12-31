@@ -9,7 +9,7 @@ on:
       tag:
         description: 'Release tag'
         required: false
-        default: 'v1.0.0'
+        default: 'v1.0.4'
 
 jobs:
   build:
@@ -50,7 +50,14 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev dbus xvfb xauth
+
+      - name: Test frontend and desktop bridge
+        if: matrix.id == 'linux-x64'
+        run: |
+          npm test
+          cd src-tauri
+          env -u WAYLAND_DISPLAY xvfb-run -a cargo test --release --locked -- --include-ignored
 
       - name: Build Tauri bundle
         env:
@@ -129,7 +136,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
-            TAG="${{ inputs.tag || 'v1.0.0' }}"
+            TAG="${{ inputs.tag || 'v1.0.4' }}"
           fi
           echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
           (cd all-assets && sha256sum * > SHA256SUMS.txt)
@@ -140,13 +147,20 @@ jobs:
 
           ---
 
+          ## 本次更新
+
+          * 修复浏览器跨页面停靠导致的设置重置，重启后保留停驻位置和暂停状态。
+          * 帧率限制适配高刷新率显示器。Windows 和 macOS 加入滚轮采集，X11 增加全屏检测和忙碌指针识别。
+          * GNOME 扩展改为按需安装，重连时重新同步快捷键与光标，暂停或隐藏时恢复系统指针。
+          * KDE 按键状态与位置分开处理。原生 Wayland 窗口需要另行编译并启用 [KWin 按键插件](https://github.com/0dusk0/paopao-cursor/tree/__TAG__/linux-bridge/kwin/buttons)。
+
           ## 核心特性
 
           * **真 3D 透视解析 SDF 双后端渲染**：50–65mm 手办级柔和真透视、透视等宽像素描边与暖白贴纸外框、柔和 3D 光影与 Fresnel 边缘光，亚像素平滑位移零抖动，支持 30 / 60 / 120 FPS 刷新率调节。
           * **丝滑物理动画与二阶弹簧挂饰**：五次 Hermite 惯性化无缝衔接 17 套动作；二阶临界阻尼转向、过弯倾侧与实时视线追踪；符牌/布条 2-DOF 弹簧摆动与珠串起伏；连续动量滚轮翻滚不鬼畜。
           * **零遮罩透明悬浮与全局跟随**：
             * **Windows**：虚拟全屏置顶透明穿透悬浮窗 + 原生 Win32 全局鼠标/按键追踪与全屏检测；
-            * **Linux**：兼容 GNOME Wayland / KDE Plasma 6 / X11 与 NVIDIA 驱动，Override-Redirect 无遮罩透明穿透、自动配置 GNOME Shell 45–51 扩展 / KWin 脚本与 XInput2 追踪；
+            * **Linux**：兼容 GNOME Wayland / KDE Plasma 6 / X11 与 NVIDIA 驱动，Override-Redirect 无遮罩透明穿透、支持手动启用 GNOME Shell 扩展、KWin 脚本与 XInput2 追踪；
             * **macOS**：全工作区透明置顶悬浮窗 + CoreGraphics 全局指针追踪。
           * **完整控制面板与个性化**：实时 3D 互动舞台、三种活动模式（跟随鼠标 / 自由散步 / 原地停驻）、自由染色（毛色 / 角尾 / 瞳色）、12 宫格导出、全部 17 动作 8 方向逐帧预览器、点击热点标记（系统指针 / 龙爪印 / 圆点）与 WebAudio 互动音效。
           * **纯离线完整内嵌**：默认启用 Tauri `custom-protocol`，全部前端界面、WebGL 着色器与音效资产内嵌于可执行文件中，双击即可运行，无需任何本地服务。
@@ -184,7 +198,8 @@ jobs:
           * 启动后桌面立即显示透明置顶龙泡泡并打开控制面板；点击关闭控制面板将最小化到系统托盘继续在桌面陪伴。
           * **右键系统托盘图标**（左键点击可重新打开控制面板）可随时切换角色、活动模式（跟随鼠标 / 自由散步 / 原地停驻）、触发演示动作（开心蹦跳 / 拉长豆 / 眩晕 / 睡觉）或暂停/退出。
           * **桌面互动**：左/右键点击扑跳、按住拖动前推、滚动滚轮连续翻滚、中键触发拉长豆、轻柔左右轻抚触发开心特效、快速剧烈晃动触发蚊香眼眩晕、静置片刻自动打盹进入专属酣睡。
-          * **Linux GNOME Wayland 提示**：首次启动会自动写入并启用 `paopao-cursor@local` 扩展（也可在控制面板一键安装）；Wayland 会话下首次安装后注销并重新登录一次，即可在全部原生 Wayland 窗口上实时追踪全局鼠标。
+          * **GNOME Wayland** 请在控制面板点击「安装 GNOME 扩展」。首次安装可能需要注销后重新登录。未加载扩展时，XWayland 的鼠标追踪范围有限。
+          * **macOS** 若滚轮或 Option+Shift+D 无响应，请检查输入监控权限。Windows、macOS 和 KDE Wayland 上自定义标记会保留原生指针。
 
           ---
 

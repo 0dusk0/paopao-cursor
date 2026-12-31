@@ -62,7 +62,9 @@ fn show_dashboard(app: &AppHandle) {
 fn apply_empty_input_region_recursive(widget: &gtk::Widget) {
     use gtk::prelude::*;
     let empty = cairo::Region::create();
-    widget.input_shape_combine_region(Some(&empty));
+    if widget.has_window() {
+        widget.input_shape_combine_region(Some(&empty));
+    }
     if let Some(gdk_win) = widget.window() {
         gdk_win.input_shape_combine_region(&empty, 0, 0);
     }
@@ -161,20 +163,26 @@ fn setup_overlay_native(overlay: &tauri::WebviewWindow) {
         let rgba = gdk::RGBA::new(0.0, 0.0, 0.0, 0.0);
         webview.set_background_color(&rgba);
         let empty = cairo::Region::create();
-        webview.input_shape_combine_region(Some(&empty));
+        if webview.has_window() {
+            webview.input_shape_combine_region(Some(&empty));
+        }
         if let Some(w) = webview.window() {
             w.input_shape_combine_region(&empty, 0, 0);
         }
         webview.connect_realize(|w| {
             let empty = cairo::Region::create();
-            w.input_shape_combine_region(Some(&empty));
+            if w.has_window() {
+                w.input_shape_combine_region(Some(&empty));
+            }
             if let Some(gw) = w.window() {
                 gw.input_shape_combine_region(&empty, 0, 0);
             }
         });
         webview.connect_size_allocate(|w, _| {
             let empty = cairo::Region::create();
-            w.input_shape_combine_region(Some(&empty));
+            if w.has_window() {
+                w.input_shape_combine_region(Some(&empty));
+            }
             if let Some(gw) = w.window() {
                 gw.input_shape_combine_region(&empty, 0, 0);
             }

@@ -29,7 +29,17 @@ workspace.cursorPosChanged.connect(() => {
   else if (!rest.active) rest.start();
 });
 beat.interval = 500;
-beat.timeout.connect(tell);
+// Stop the position timer and release the shortcut even if the app crashed.
+beat.timeout.connect(() => {
+  callDBus('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+    'NameHasOwner', APP, (running) => {
+      if (running === true) tell();
+      if (running !== false) return;
+      beat.stop();
+      rest.stop();
+      callDBus('org.kde.KWin', '/Scripting', 'org.kde.kwin.Scripting', 'unloadScript', 'paopao-cursor');
+    });
+});
 beat.start();
 tell();
 

@@ -1,3 +1,4 @@
+import { ClickMark } from '../web/engine/click_mark.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -61,6 +62,7 @@ test('first input restores saved dock, fullscreen, overview and pause release cu
   globalThis.document = { getElementById: id => id === 'paopao' ? pet : canvas() };
   let tick;
   globalThis.requestAnimationFrame = f => { tick = f; };
+  t.mock.method(ClickMark, 'draw', () => {});
   t.mock.method(PaopaoRig, 'draw', () => {});
   await import('../web/app/overlay_runtime.js');
   const send = p => handlers.input({ payload: { x: 600, y: 400, width: 1920, height: 1080, ...p } });
@@ -75,6 +77,12 @@ test('first input restores saved dock, fullscreen, overview and pause release cu
   handlers.hotkey({});
   send({});
   assert.deepEqual(flags, [false, true, false, true, false, true, false]);
+  handlers.hotkey({});
+  PaopaoRig.draw.mock.mockImplementation(() => { throw new Error('render failed'); });
+  assert.throws(() => tick(performance.now() + 150), /render failed/);
+  send({});
+  assert.deepEqual(flags.slice(-2), [true, false]);
+  assert.equal(pet.style.opacity, '0');
 });
 
 test('wheel input triggers rolling at fixed cursor coordinates in either direction', () => {
@@ -98,4 +106,28 @@ test('KWin preserves unknown buttons and maps Qt right/middle buttons', () => {
     });
     assert.equal(Number(message.split(' ')[7]), mask);
   }
+});
+
+test('KWin releases its script after the desktop app exits', () => {
+  const timers = [], calls = [];
+  const code = readFileSync(new URL('../linux-bridge/kwin/paopao-cursor.js', import.meta.url), 'utf8');
+  runInNewContext(code, {
+    QTimer: class {
+      constructor() { timers.push(this); }
+      timeout = { connect: fn => { this.tick = fn; } };
+      start() { this.active = true; }
+      stop() { this.active = false; }
+    },
+    workspace: { cursorPos: {x: 0, y: 0}, cursorPosChanged: {connect() {}},
+      virtualScreenGeometry: { x: 0, y: 0, width: 800, height: 600 } },
+    callDBus(...args) { calls.push(args); }
+  });
+  const beat = timers.find(t => t.interval === 500);
+  beat.tick();
+  calls.at(-1).at(-1)(true);
+  assert.equal(calls.at(-1)[3], 'At');
+  beat.tick();
+  calls.at(-1).at(-1)(false);
+  assert.equal(beat.active, false);
+  assert.deepEqual(calls.at(-1).slice(-2), ['unloadScript', 'paopao-cursor']);
 });

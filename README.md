@@ -124,7 +124,21 @@ npm run preview-sheet
 ### 5. Linux Wayland 桌面桥接（可选）
 
 * **GNOME Shell 45–51**：在桌面端控制面板点击「安装 GNOME 扩展」，或手动复制 `linux-bridge/gnome-extension/` 至 `~/.local/share/gnome-shell/extensions/paopao-cursor@local` 后执行 `gnome-extensions enable paopao-cursor@local`（Wayland 首次安装后注销重登生效）。
-* **KDE Plasma 6**：在 KWin 脚本设置中导入并启用 `linux-bridge/kwin/paopao-cursor.js`。
+* **KDE Plasma 6** 启动时自动载入位置脚本。X11 和 XWayland 能提供的鼠标按键会合并进位置数据。在原生 Wayland 窗口上需要额外启用 [KWin 按键插件](linux-bridge/kwin/buttons/README.md) 才能完整响应按键。
+* **GNOME** 仅在点击安装按钮后写入扩展，不改动全局扩展开关。若系统停用了用户扩展，可自行决定是否启用。
+* **macOS** 若滚轮或 Option+Shift+D 无响应，请检查系统的输入监控权限。Windows、macOS 和 KDE Wayland 上自定义标记保留原生指针。
+
+### 6. 回归测试
+/tag/v1.0.3
+```bash
+npm test
+cd src-tauri
+cargo test --locked
+# Linux 完整测试需要 dbus-daemon、Xvfb、xauth
+env -u WAYLAND_DISPLAY xvfb-run -a cargo test --locked -- --include-ignored
+```
+
+测试会启动独立的临时 D-Bus。虚拟显示测试覆盖 X11 全屏标记、忙碌光标和原生指针的隐藏与恢复。
 
 
 ---

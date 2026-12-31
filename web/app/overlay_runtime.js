@@ -58,11 +58,12 @@ let curOpacity = 1.0;
 let lastFrameMs = performance.now();
 const shouldRender = createFrameGate();
 let gotFirstInput = false;
+let renderFailed = false;
 let lastFlags = '';
 function syncCursor(cfg) {
   if (!isTauri) return;
   const flags = {
-    enabled: gotFirstInput && cfg.enabled && !input.covered && !(cfg.hideInFullscreen && input.fullscreen),
+    enabled: !renderFailed && gotFirstInput && cfg.enabled && !input.covered && !(cfg.hideInFullscreen && input.fullscreen),
     keepPointer: cfg.mark === 'own',
     hotkey: cfg.hotkey,
   };
@@ -229,7 +230,19 @@ function drawClickMark(nowMs, cfg, visible) {
 }
 
 function tick(nowMs) {
-  requestAnimationFrame(tick);
+  try {
+    renderFrame(nowMs);
+    requestAnimationFrame(tick);
+  } catch (error) {
+    renderFailed = true;
+    syncCursor(store.now);
+    paopaoCanvas.style.opacity = markCanvas.style.opacity = '0';
+    audio.syncLoop('');
+    throw error;
+  }
+}
+
+function renderFrame(nowMs) {
   const cfg = store.now;
   if (!shouldRender(nowMs, cfg.fpsCap)) return;
 
