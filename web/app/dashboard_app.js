@@ -1,3 +1,4 @@
+import { createFrameGate } from './frame_gate.js';
 import { PAOPAO_LIST, PAOPAOS, getPaopao } from '../engine/paopao_catalog.js';
 import { DEG2RAD, restPose } from '../engine/paopao_pose.js';
 import { CLIPS, CLIP_KEYS } from '../engine/paopao_clips.js';
@@ -413,8 +414,18 @@ async function refreshBridgeCard() {
         btn.disabled = true;
         btn.textContent = '安装中…';
         try {
-          await store.invoke('install_gnome_extension');
-        } catch {}
+          const result = await store.invoke('install_gnome_extension');
+          if (result !== 'OK') {
+            btn.textContent = '已安装，请在 GNOME 扩展中启用，必要时注销后重登';
+            btn.disabled = false;
+            return;
+          }
+        } catch (err) {
+          btn.textContent = '安装失败，点击重试';
+          btn.title = String(err);
+          btn.disabled = false;
+          return;
+        }
         btn.disabled = false;
         refreshBridgeCard();
       };
@@ -478,10 +489,12 @@ function syncUI(cfg) {
   if (activeDrawer === 'drawer-sheet') renderSheetDrawer(cfg.paopao);
 }
 
+const shouldRender = createFrameGate();
 let lastTs = performance.now();
 let smoothStageDt = 1 / 60;
 function stageLoop(ts) {
   requestAnimationFrame(stageLoop);
+  if (!shouldRender(ts, store.now.fpsCap)) return;
   const rawDt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
   smoothStageDt = smoothStageDt * 0.72 + rawDt * 0.28;
   const dt = Math.abs(rawDt - smoothStageDt) > 0.015 ? rawDt : smoothStageDt;

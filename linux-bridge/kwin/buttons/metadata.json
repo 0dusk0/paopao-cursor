@@ -1,0 +1,9 @@
+{
+  "KPlugin": {
+    "Id": "paopao_buttons",
+    "Name": "Paopao Cursor Buttons",
+    "Description": "Send mouse button changes to the running Paopao Cursor overlay",
+    "EnabledByDefault": false,
+    "Category": "Accessibility"
+  }
+}

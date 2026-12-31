@@ -1,4 +1,8 @@
+#[cfg(target_os = "linux")]
+mod gnome;
 mod pointer;
+#[cfg(target_os = "linux")]
+mod x11_state;
 
 use pointer::{BridgeShared, BridgeStatus};
 use serde_json::json;
@@ -21,8 +25,6 @@ fn sync_runtime_flags(
     enabled: bool,
     keep_pointer: bool,
     hotkey: String,
-    _paopao: String,
-    _behavior_mode: String,
 ) {
     let hide_os_cursor = enabled && !keep_pointer;
     pointer::forward_gnome_flags(&state.bridge, hide_os_cursor, hotkey);

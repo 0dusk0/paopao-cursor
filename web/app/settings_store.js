@@ -62,6 +62,10 @@ export function normalizeSettings(raw = {}) {
   };
 }
 
+function validSnapshot(value) {
+  return value && PAOPAO_LIST.includes(value.paopao) && typeof value.enabled === 'boolean';
+}
+
 export function createSettingsStore() {
   let state;
   try {
@@ -77,10 +81,10 @@ export function createSettingsStore() {
 
   const tauri = typeof window !== 'undefined' ? window.__TAURI__ : null;
   let bc = null;
-  if (typeof BroadcastChannel !== 'undefined') {
+  if (!tauri?.event && typeof BroadcastChannel !== 'undefined') {
     bc = new BroadcastChannel(STORAGE_KEY);
     bc.onmessage = (ev) => {
-      if (ev.data && ev.data.from !== SENDER_ID) {
+      if (ev.data?.from !== SENDER_ID && !ev.data?.event && validSnapshot(ev.data?.now)) {
         state = normalizeSettings(ev.data.now);
         notify();
       }
@@ -89,7 +93,7 @@ export function createSettingsStore() {
 
   if (tauri?.event?.listen) {
     tauri.event.listen('settings', ({ payload }) => {
-      if (payload && payload.from !== SENDER_ID) {
+      if (payload && payload.from !== SENDER_ID && validSnapshot(payload.now)) {
         state = normalizeSettings(payload.now);
         try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
         notify();
@@ -150,11 +154,11 @@ export function createSettingsStore() {
         return tauri.event.listen(evt, (e) => fn(e.payload));
       }
       if (bc) {
-        const prev = bc.onmessage;
-        bc.onmessage = (ev) => {
-          if (prev) prev(ev);
-          if (ev.data?.event === evt) fn(ev.data.payload);
+        const receive = ({ data }) => {
+          if (data?.from !== SENDER_ID && data?.event === evt) fn(data.payload);
         };
+        bc.addEventListener('message', receive);
+        return Promise.resolve(() => bc.removeEventListener('message', receive));
       }
       return Promise.resolve(() => {});
     },

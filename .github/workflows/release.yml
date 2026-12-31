@@ -9,7 +9,7 @@ on:
       tag:
         description: 'Release tag'
         required: false
-        default: 'v1.0.3'
+        default: 'v1.0.0'
 
 jobs:
   build:
@@ -129,42 +129,72 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
-            TAG="${{ inputs.tag || 'v1.0.3' }}"
+            TAG="${{ inputs.tag || 'v1.0.0' }}"
           fi
           echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
           (cd all-assets && sha256sum * > SHA256SUMS.txt)
-          cat <<EOF > release-notes.md
-          ## 龙泡泡桌面指针 ${TAG}
+          cat <<'EOF' > release-notes.md
+          # 龙泡泡桌面指针 · Paopao Cursor __TAG__
 
-          支持 **夕泡泡（Dusk）**、**黍泡泡（Shu）**、**年泡泡（Nian）** 与 **祀泡泡（Si）** 四角色热切换的跨平台桌面伴侣应用，采用真 3D 透视解析 SDF 渲染（WebGL GPU + CPU 回退）、二阶弹簧挂饰物理与多活动模式。
+          跨平台桌面光标伴侣应用，支持 **夕泡泡（Dusk，默认）**、**黍泡泡（Shu）**、**年泡泡（Nian）** 与 **祀泡泡（Si）** 四只岁家龙泡泡实时热切换。采用真 3D 透视解析 SDF 渲染（WebGL GPU + CPU 自动回退）、无遮罩全屏透明穿透悬浮窗与全局鼠标追踪，纯离线单文件开箱即用。
 
-          ### 更新内容
+          ---
 
-          * **修复启动报错 `Could not connect to 127.0.0.1: Connection refused`**：在 `Cargo.toml` 默认启用 `custom-protocol`（`tauri/custom-protocol`）特性，修复发布二进制误进入 dev 模式访问本地开发端口的问题，确保前端页面、着色器与音效资源完整内嵌进可执行文件、离线开箱即用。
-          * **夕泡泡开心特效改为「阿咬」**：按官方参考重绘为两只左右浮起的小阿咬（墨黑圆顶垂吻、三枚暖橙光晕白点、垂涎口水丝、白胸三道天蓝横纹、四只小短柱腿、青红脊边及胯侧白墨云纹，WebGL GPU / CPU 双后端同步）。
-          * **祀泡泡开心特效改为「梅花」**：替换为左右轻旋飘起的五瓣红梅（渐变粉红圆瓣、瓣间浅折痕、金黄花蕊与五点花药、贴纸白边与墨线轮廓，WebGL GPU / CPU 双后端同步）。
-          * **夕泡泡腰身花纹改为真 3D 阳刻浮雕**：移除原阴刻实色底带，改为在深灰身躯上直接凸起香槟金阳刻回纹，在 3D SDF 中加入真实凸起高度与倒角受光并采用环腰弧长映射，各视角与拉长豆形态均无拉伸且与背刺零穿模。
-          * **预览图与九宫格 GIF 更新**：同步重新导出夕泡泡与祀泡泡的 12 宫格预览图、3×3 动态九宫格 GIF 及应用图标。
+          ## 核心特性
 
-          ### 直接下载使用
+          * **真 3D 透视解析 SDF 双后端渲染**：50–65mm 手办级柔和真透视、透视等宽像素描边与暖白贴纸外框、柔和 3D 光影与 Fresnel 边缘光，亚像素平滑位移零抖动，支持 30 / 60 / 120 FPS 刷新率调节。
+          * **丝滑物理动画与二阶弹簧挂饰**：五次 Hermite 惯性化无缝衔接 17 套动作；二阶临界阻尼转向、过弯倾侧与实时视线追踪；符牌/布条 2-DOF 弹簧摆动与珠串起伏；连续动量滚轮翻滚不鬼畜。
+          * **零遮罩透明悬浮与全局跟随**：
+            * **Windows**：虚拟全屏置顶透明穿透悬浮窗 + 原生 Win32 全局鼠标/按键追踪与全屏检测；
+            * **Linux**：兼容 GNOME Wayland / KDE Plasma 6 / X11 与 NVIDIA 驱动，Override-Redirect 无遮罩透明穿透、自动配置 GNOME Shell 45–51 扩展 / KWin 脚本与 XInput2 追踪；
+            * **macOS**：全工作区透明置顶悬浮窗 + CoreGraphics 全局指针追踪。
+          * **完整控制面板与个性化**：实时 3D 互动舞台、三种活动模式（跟随鼠标 / 自由散步 / 原地停驻）、自由染色（毛色 / 角尾 / 瞳色）、12 宫格导出、全部 17 动作 8 方向逐帧预览器、点击热点标记（系统指针 / 龙爪印 / 圆点）与 WebAudio 互动音效。
+          * **纯离线完整内嵌**：默认启用 Tauri `custom-protocol`，全部前端界面、WebGL 着色器与音效资产内嵌于可执行文件中，双击即可运行，无需任何本地服务。
 
-          | 平台 | 推荐文件 | 使用方式 |
+          ---
+
+          ## 四角色专属特效与造型
+
+          | 角色 | 开心蹦跳特效 | 涡轮冲刺拖尾 | 专属酣睡道具 | 造型亮点 |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **夕泡泡 · Dusk** | 浮空小**阿咬**（圆顶垂吻、三暖晕白点、口水丝、白胸蓝纹、青红脊边） | 青墨流金笔锋 | 展开式**山水画卷** | 深灰毛色、青色龙角背刺、红绳中国结符牌、身躯真 3D **香槟金阳刻回纹** |
+          | **祀泡泡 · Si** | 轻旋五瓣**红梅**（渐变粉瓣、金黄花蕊） | 冰青墨韵流光 | 怀抱**小南瓜** | 暖白圆润体型、渐变墨灰角尾、灵动弯青眉、金珠环与蓝黄双色挂牌 |
+          | **黍泡泡 · Shu** | 粉红**爱心** | 柔彩飘带 | 怀抱**金黄稻穗** | 瓷白身躯、黄蓝渐变龙角、13 颗白玉珠环、稻田格腰纹与朱红金边挂牌 |
+          | **年泡泡 · Nian** | 跃动**小红火苗** | 烈焰尾迹 | 怀抱**红辣椒** | 朱红龙角背刺与双焰尾、360° 朱红白回纹腰带、金红印章牌与流口水酣睡 |
+
+          ---
+
+          ## 下载与安装
+
+          | 平台 | 发行文件 | 使用方式 |
           | :--- | :--- | :--- |
-          | **Windows (x64 绿色便携版)** | \`PaopaoCursor-windows-x64.exe\` | 免安装单文件，下载后直接双击运行 |
-          | **Windows (x64 安装版)** | \`PaopaoCursor-windows-x64-setup.exe\` / \`.msi\` | 双击安装向导安装到系统 |
-          | **Linux (x64 单文件)** | \`PaopaoCursor-linux-x64.AppImage\` | \`chmod +x\` 后直接运行 |
-          | **Linux (Debian / Ubuntu)** | \`PaopaoCursor-linux-x64.deb\` | \`sudo apt install ./PaopaoCursor-linux-x64.deb\` |
-          | **Linux (绿色便携包)** | \`PaopaoCursor-linux-x64-portable.tar.gz\` | 解压后运行 \`./PaopaoCursor\`（附带 GNOME/KDE 桥接脚本） |
-          | **macOS (Apple Silicon)** | \`PaopaoCursor-macos-aarch64.dmg\` | 挂载镜像后拖入 Applications 运行 |
-          | **macOS (Intel)** | \`PaopaoCursor-macos-x64.dmg\` | 挂载镜像后拖入 Applications 运行 |
+          | **Windows (x64 免安装便携版)** | `PaopaoCursor-windows-x64.exe` | **推荐**，免安装单文件，下载后直接双击运行 |
+          | **Windows (x64 安装包)** | `PaopaoCursor-windows-x64-setup.exe` / `.msi` | 双击向导安装到系统 |
+          | **Linux (x64 单文件)** | `PaopaoCursor-linux-x64.AppImage` | `chmod +x` 赋予执行权限后直接运行 |
+          | **Linux (Debian / Ubuntu)** | `PaopaoCursor-linux-x64.deb` | `sudo apt install ./PaopaoCursor-linux-x64.deb` |
+          | **Linux (绿色便携包)** | `PaopaoCursor-linux-x64-portable.tar.gz` | 解压后运行 `./PaopaoCursor`（附带 GNOME/KDE 桥接脚本） |
+          | **macOS (Apple Silicon)** | `PaopaoCursor-macos-aarch64.dmg` | 挂载镜像后拖入 Applications 运行 |
+          | **macOS (Intel)** | `PaopaoCursor-macos-x64.dmg` | 挂载镜像后拖入 Applications 运行 |
+          | **校验文件** | `SHA256SUMS.txt` | 各平台发行包 SHA-256 校验值 |
 
-          ### 使用提示
+          ---
 
-          * 启动后直接显示透明置顶龙泡泡与控制面板；关闭控制面板会最小化至系统托盘继续运行。
-          * 右键点击系统托盘图标可随时切换角色、活动模式（跟随鼠标 / 自由散步 / 原地停驻）、演示动作（开心蹦跳 / 拉长豆 / 眩晕 / 睡觉）或重新打开控制面板。
-          * 桌面互动支持：左/右键点击扑跳、按住拖动前推、滚轮平滑翻滚、中键拉长豆、轻柔左右轻抚开心、快速剧烈晃动触发眩晕。
-          * Linux GNOME Wayland 用户可在控制面板中点击「安装 GNOME 扩展」以在原生 Wayland 窗口上启用全屏鼠标追踪。
+          ## 使用提示
+
+          * 启动后桌面立即显示透明置顶龙泡泡并打开控制面板；点击关闭控制面板将最小化到系统托盘继续在桌面陪伴。
+          * **右键系统托盘图标**（左键点击可重新打开控制面板）可随时切换角色、活动模式（跟随鼠标 / 自由散步 / 原地停驻）、触发演示动作（开心蹦跳 / 拉长豆 / 眩晕 / 睡觉）或暂停/退出。
+          * **桌面互动**：左/右键点击扑跳、按住拖动前推、滚动滚轮连续翻滚、中键触发拉长豆、轻柔左右轻抚触发开心特效、快速剧烈晃动触发蚊香眼眩晕、静置片刻自动打盹进入专属酣睡。
+          * **Linux GNOME Wayland 提示**：首次启动会自动写入并启用 `paopao-cursor@local` 扩展（也可在控制面板一键安装）；Wayland 会话下首次安装后注销并重新登录一次，即可在全部原生 Wayland 窗口上实时追踪全局鼠标。
+
+          ---
+
+          ## 致谢与声明
+
+          * 桌面光标伴侣交互创意致敬 Bitan Paul（[@bitan_builds](https://x.com/bitan_builds)）的 *Cat Cursor* 概念。
+          * 年泡泡与黍泡泡造型及参考实现来源：[leaf0329/longpaopao-cursor](https://github.com/leaf0329/longpaopao-cursor)。
+          * 本项目为纯个人兴趣制作的**非商业同人开源小工具**，角色原型灵感源自《明日方舟》与《明日方舟：终末地》岁家龙泡泡相关设定，角色版权归原版权方所有；项目代码采用 MIT License 开源。
           EOF
+          sed -i "s/__TAG__/${TAG}/g" release-notes.md
 
       - uses: softprops/action-gh-release@v2
         with:

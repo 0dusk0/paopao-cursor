@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { createFrameGate } from '../web/app/frame_gate.js';
+import { PaopaoRig } from '../web/engine/paopao_rig.js';
+import { PaopaoController } from '../web/engine/paopao_controller.js';
+
+test('frame budgets across refresh rates, pause and cap changes', () => {
+  for (const hz of [60, 75, 90, 120, 144, 165, 240]) {
+    for (const cap of [30, 60, 120]) {
+      const render = createFrameGate();
+      let count = 0;
+      for (let i = 0; i < 10 * hz; i++) count += Number(render(i * 1000 / hz, cap));
+      assert.equal(count, 10 * Math.min(cap, hz), hz + '/' + cap);
+      assert.ok(render(20000, cap));
+      assert.ok(!render(20001, cap));
+      assert.ok(render(20002, cap === 30 ? 60 : 30));
+    }
+  }
+});
+
+test('browser event and invalid snapshots preserve settings, valid updates still propagate', async () => {
+  const channels = [];
+  globalThis.BroadcastChannel = class extends EventTarget {
+    constructor() { super(); channels.push(this); }
+    postMessage(data) {
+      for (const target of channels) if (target !== this) {
+        const msg = new MessageEvent('message', { data: structuredClone(data) });
+        target.onmessage(msg);
+        target.dispatchEvent(msg);
+      }
+    }
+  };
+  globalThis.localStorage = { getItem: () => '{}', setItem() {} };
+  const a = (await import('../web/app/settings_store.js?a')).createSettingsStore();
+  const b = (await import('../web/app/settings_store.js?b')).createSettingsStore();
+  a.set({ paopao: 'shu', behaviorMode: 'stationary', customColors: { shu: { coat: '#aa55aa' } } });
+  const before = structuredClone(a.now);
+  let received = 0;
+  const off = await b.listen('dock', p => { assert.equal(p.corner, 'br'); received++; });
+  await a.emit('dock', { corner: 'br' });
+  off();
+  await a.emit('dock', { corner: 'br' });
+  channels[0].postMessage({ now: {} });
+  assert.equal(received, 1);
+  assert.deepEqual(b.now, before);
+});
+
+test('first input restores saved dock, fullscreen, overview and pause release cursor', async t => {
+  const handlers = {}, flags = [];
+  const cfg = { enabled: true, paopao: 'shu', behaviorMode: 'stationary',
+    stationaryPos: { x: 1830, y: 980 }, mark: 'dot' };
+  globalThis.localStorage = { getItem: () => JSON.stringify(cfg), setItem() {} };
+  globalThis.window = { innerWidth: 1920, innerHeight: 1080, __TAURI__: {
+    event: { async listen(k, f) { handlers[k] = f; }, async emit() {} },
+    core: { async invoke(k, p) { if (k === 'sync_runtime_flags') flags.push(p.enabled && !p.keepPointer); } },
+  }};
+  const canvas = () => ({ style: {}, getContext: () => ({ setTransform() {}, clearRect() {} }) });
+  const pet = canvas();
+  globalThis.document = { getElementById: id => id === 'paopao' ? pet : canvas() };
+  let tick;
+  globalThis.requestAnimationFrame = f => { tick = f; };
+  t.mock.method(PaopaoRig, 'draw', () => {});
+  await import('../web/app/overlay_runtime.js');
+  const send = p => handlers.input({ payload: { x: 600, y: 400, width: 1920, height: 1080, ...p } });
+  send({});
+  send({ fullscreen: true });
+  tick(performance.now() + 20);
+  assert.equal(pet.style.transform, 'translate3d(1728px, 839px, 0)');
+  send({ fullscreen: true });
+  send({});
+  send({ covered: true });
+  send({});
+  handlers.hotkey({});
+  send({});
+  assert.deepEqual(flags, [false, true, false, true, false, true, false]);
+});
+
+test('wheel input triggers rolling at fixed cursor coordinates in either direction', () => {
+  for (const scrollDelta of [-1, 1]) {
+    const ctrl = new PaopaoController(400, 300);
+    const out = ctrl.update(1 / 60, { cursorX: 400, cursorY: 300, scrollDelta },
+      { behaviorMode: 'follow', offActions: [], paopao: 'dusk' });
+    assert.equal(out.state, 'scrollRoll');
+  }
+});
+
+test('KWin preserves unknown buttons and maps Qt right/middle buttons', () => {
+  const code = readFileSync(new URL('../linux-bridge/kwin/paopao-cursor.js', import.meta.url), 'utf8');
+  for (const [qt, mask] of [[undefined, -1], [0, 0], [1, 1], [2, 4], [4, 2], [7, 7]]) {
+    let message;
+    runInNewContext(code, {
+      QTimer: class { timeout = { connect() {} }; start() {} },
+      workspace: { mouseButtons: qt, cursorPos: {x: 10, y: 20}, cursorPosChanged: {connect() {}},
+        virtualScreenGeometry: { x: 0, y: 0, width: 800, height: 600 } },
+      callDBus(...args) { message = args.at(-1); }
+    });
+    assert.equal(Number(message.split(' ')[7]), mask);
+  }
+});

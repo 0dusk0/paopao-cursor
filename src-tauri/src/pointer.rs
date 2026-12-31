@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PointerPayload {
     pub x: f64,
@@ -21,7 +21,7 @@ pub struct PointerPayload {
     pub dpr: f64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct BridgeStatus {
     pub backend: String,
@@ -35,16 +35,18 @@ pub struct BridgeStatus {
 pub struct BridgeShared {
     pub dbus_connected: AtomicBool,
     pub native_connected: AtomicBool,
-    pub last_hide: AtomicBool,
-    pub last_hotkey: Mutex<String>,
     pub last_payload: Mutex<Option<PointerPayload>>,
     #[cfg(target_os = "linux")]
-    pub dbus_conn: Mutex<Option<zbus::Connection>>,
+    pub kde: Mutex<KdeButtons>,
+    #[cfg(target_os = "linux")]
+    pub flags: tokio::sync::watch::Sender<crate::gnome::Desired>,
 }
 
 fn store_and_emit(app: &AppHandle, shared: &BridgeShared, payload: PointerPayload) {
     if let Ok(mut g) = shared.last_payload.lock() {
-        *g = Some(payload.clone());
+        let mut snapshot = payload.clone();
+        snapshot.wheel = 0.0;
+        *g = Some(snapshot);
     }
     let _ = app.emit_to("overlay", "input", payload);
 }
@@ -71,6 +73,36 @@ pub fn emit_initial_snapshot(app: &AppHandle, shared: &BridgeShared) {
 }
 
 #[cfg(target_os = "linux")]
+#[derive(Default)]
+pub struct KdeButtons {
+    active: bool,
+    native: Option<u32>,
+    x11: u32,
+}
+
+#[cfg(target_os = "linux")]
+impl KdeButtons {
+    fn current(&self) -> u32 {
+        self.native.unwrap_or(self.x11) & 7
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn supplement(app: &AppHandle, shared: &BridgeShared, buttons: Option<u32>, wheel: f64) {
+    let mut last = shared.last_payload.lock().unwrap();
+    if let Some(p) = last.as_mut() {
+        let mask = buttons.unwrap_or(p.buttons);
+        if mask == p.buttons && wheel == 0.0 {
+            return;
+        }
+        p.buttons = mask;
+        let mut event = p.clone();
+        event.wheel = wheel;
+        let _ = app.emit_to("overlay", "input", event);
+    }
+}
+
+#[cfg(target_os = "linux")]
 struct DbusBridge {
     app: AppHandle,
     shared: Arc<BridgeShared>,
@@ -82,12 +114,16 @@ impl DbusBridge {
     #[zbus(name = "Ready")]
     fn ready(&self) {
         self.shared.dbus_connected.store(true, Ordering::SeqCst);
+        self.shared.flags.send_modify(|state| state.connected(true));
         let _ = self.app.emit("bridge_status", true);
     }
 
     #[zbus(name = "Gone")]
     fn gone(&self) {
         self.shared.dbus_connected.store(false, Ordering::SeqCst);
+        self.shared
+            .flags
+            .send_modify(|state| state.connected(false));
         let _ = self.app.emit("bridge_status", false);
     }
 
@@ -96,9 +132,17 @@ impl DbusBridge {
         let _ = self.app.emit("hotkey", ());
     }
 
+    #[zbus(name = "Buttons")]
+    fn buttons(&self, mask: u32) {
+        let mut kde = self.shared.kde.lock().unwrap();
+        kde.native = Some(mask);
+        if kde.active {
+            supplement(&self.app, &self.shared, Some(kde.current()), 0.0);
+        }
+    }
+
     #[zbus(name = "At")]
     fn at(&self, data: &str) {
-        self.shared.dbus_connected.store(true, Ordering::Relaxed);
         let parts: Vec<f64> = data
             .split_whitespace()
             .filter_map(|s| s.parse::<f64>().ok())
@@ -113,7 +157,14 @@ impl DbusBridge {
         let w = parts[4].max(1.0);
         let h = parts[5].max(1.0);
         let covered = parts[6] > 0.5;
-        let buttons = parts[7] as u32;
+        let mut kde = self.shared.kde.lock().unwrap();
+        self.shared.dbus_connected.store(true, Ordering::Release);
+        kde.active = parts[7] < 0.0;
+        let buttons = if kde.active {
+            kde.current()
+        } else {
+            parts[7] as u32
+        };
         let hot_y = parts.get(8).copied().unwrap_or(0.0);
         let spr_h = parts.get(9).copied().unwrap_or(0.0);
         let fullscreen = parts.get(10).copied().unwrap_or(0.0) > 0.5;
@@ -146,39 +197,7 @@ async fn setup_linux_desktop_bridge(conn: &zbus::Connection) {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP")
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if desktop.contains("gnome") {
-        let mut major = String::new();
-        if let Ok(reply) = conn
-            .call_method(
-                Some("org.gnome.Shell"),
-                "/org/gnome/Shell",
-                Some("org.freedesktop.DBus.Properties"),
-                "Get",
-                &("org.gnome.Shell", "ShellVersion"),
-            )
-            .await
-        {
-            if let Ok(val) = reply.body().deserialize::<zbus::zvariant::OwnedValue>() {
-                if let Ok(ver) = String::try_from(val) {
-                    if let Some(m) = ver.split('.').next() {
-                        if !m.is_empty() {
-                            major = m.to_string();
-                        }
-                    }
-                }
-            }
-        }
-        let _ = write_and_enable_gnome_ext(if major.is_empty() { None } else { Some(&major) });
-        let _ = conn
-            .call_method(
-                Some("org.gnome.Shell"),
-                "/org/gnome/Shell/Extensions",
-                Some("org.gnome.Shell.Extensions"),
-                "EnableExtension",
-                &("paopao-cursor@local",),
-            )
-            .await;
-    } else if desktop.contains("kde") {
+    if desktop.contains("kde") {
         let script_path = std::env::temp_dir().join("paopao-cursor-kwin.js");
         const KWIN_JS: &str = include_str!("../../linux-bridge/kwin/paopao-cursor.js");
         if std::fs::write(&script_path, KWIN_JS).is_ok() {
@@ -216,7 +235,7 @@ async fn setup_linux_desktop_bridge(conn: &zbus::Connection) {
 }
 
 #[cfg(target_os = "linux")]
-fn write_and_enable_gnome_ext(extra_major: Option<&str>) -> Result<String, String> {
+fn write_and_enable_gnome_ext() -> Result<String, String> {
     let home = std::env::var("HOME").map_err(|_| "HOME not set".to_string())?;
     let dst = std::path::PathBuf::from(home)
         .join(".local/share/gnome-shell/extensions/paopao-cursor@local");
@@ -225,49 +244,11 @@ fn write_and_enable_gnome_ext(extra_major: Option<&str>) -> Result<String, Strin
     const EXT_JS: &str = include_str!("../../linux-bridge/gnome-extension/extension.js");
     std::fs::write(dst.join("extension.js"), EXT_JS).map_err(|e| format!("{e}"))?;
 
-    let mut versions: Vec<String> = ["45", "46", "47", "48", "49", "50", "51", "52"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    if let Some(m) = extra_major {
-        if !versions.iter().any(|v| v == m) {
-            versions.push(m.to_string());
-        }
-    }
-    let meta = serde_json::json!({
-        "uuid": "paopao-cursor@local",
-        "name": "Paopao Cursor Bridge",
-        "description": "Paopao Cursor",
-        "shell-version": versions,
-    });
     std::fs::write(
         dst.join("metadata.json"),
-        serde_json::to_string_pretty(&meta).unwrap_or_default(),
+        include_str!("../../linux-bridge/gnome-extension/metadata.json"),
     )
-    .map_err(|e| format!("{e}"))?;
-
-    let _ = std::process::Command::new("gsettings")
-        .args(["set", "org.gnome.shell", "disable-user-extensions", "false"])
-        .output();
-
-    if let Ok(cur) = std::process::Command::new("gsettings")
-        .args(["get", "org.gnome.shell", "enabled-extensions"])
-        .output()
-    {
-        let s = String::from_utf8_lossy(&cur.stdout).trim().to_string();
-        if !s.contains("paopao-cursor@local") {
-            let updated = if s == "@as []" || s == "[]" || s.is_empty() {
-                "['paopao-cursor@local']".to_string()
-            } else if let Some(prefix) = s.strip_suffix(']') {
-                format!("{prefix}, 'paopao-cursor@local']")
-            } else {
-                "['paopao-cursor@local']".to_string()
-            };
-            let _ = std::process::Command::new("gsettings")
-                .args(["set", "org.gnome.shell", "enabled-extensions", &updated])
-                .output();
-        }
-    }
+    .map_err(|e| e.to_string())?;
 
     let status = std::process::Command::new("gnome-extensions")
         .args(["enable", "paopao-cursor@local"])
@@ -281,206 +262,36 @@ fn write_and_enable_gnome_ext(extra_major: Option<&str>) -> Result<String, Strin
 }
 
 #[cfg(target_os = "windows")]
-mod win32_pointer {
-    use super::*;
-    use std::ffi::c_void;
+#[path = "win32_pointer.rs"]
+mod win32_pointer;
 
-    #[repr(C)]
-    struct Point {
-        x: i32,
-        y: i32,
-    }
-
-    #[repr(C)]
-    struct Rect {
-        left: i32,
-        top: i32,
-        right: i32,
-        bottom: i32,
-    }
-
-    #[link(name = "user32")]
-    extern "system" {
-        fn GetCursorPos(lp_point: *mut Point) -> i32;
-        fn GetAsyncKeyState(v_key: i32) -> i16;
-        fn GetSystemMetrics(n_index: i32) -> i32;
-        fn GetForegroundWindow() -> *mut c_void;
-        fn GetWindowRect(hwnd: *mut c_void, lp_rect: *mut Rect) -> i32;
-        fn GetWindowThreadProcessId(hwnd: *mut c_void, lpdw_process_id: *mut u32) -> u32;
-    }
-
-    pub fn sample_once() -> Option<PointerPayload> {
-        let mut pt = Point { x: 0, y: 0 };
-        unsafe {
-            if GetCursorPos(&mut pt) == 0 {
-                return None;
-            }
-            let vx = GetSystemMetrics(76);
-            let vy = GetSystemMetrics(77);
-            let vw = GetSystemMetrics(78).max(GetSystemMetrics(0)).max(1);
-            let vh = GetSystemMetrics(79).max(GetSystemMetrics(1)).max(1);
-            let mut buttons = 0u32;
-            if (GetAsyncKeyState(0x01) as u16 & 0x8000) != 0 { buttons |= 1; }
-            if (GetAsyncKeyState(0x04) as u16 & 0x8000) != 0 { buttons |= 2; }
-            if (GetAsyncKeyState(0x02) as u16 & 0x8000) != 0 { buttons |= 4; }
-            Some(PointerPayload {
-                x: pt.x as f64,
-                y: pt.y as f64,
-                origin_x: vx as f64,
-                origin_y: vy as f64,
-                width: vw as f64,
-                height: vh as f64,
-                covered: false,
-                buttons,
-                wheel: 0.0,
-                text_cursor: false,
-                fullscreen: false,
-                busy: false,
-                dpr: 0.0,
-            })
-        }
-    }
-
-    pub fn spawn(app: AppHandle, shared: Arc<BridgeShared>) {
-        shared.native_connected.store(true, Ordering::SeqCst);
-        let self_pid = std::process::id();
-        std::thread::spawn(move || {
-            let mut last_sig = (i32::MIN, i32::MIN, 0u32, false);
-            let mut pt = Point { x: 0, y: 0 };
-            let mut rc = Rect { left: 0, top: 0, right: 0, bottom: 0 };
-            loop {
-                unsafe {
-                    if GetCursorPos(&mut pt) != 0 {
-                        let vx = GetSystemMetrics(76);
-                        let vy = GetSystemMetrics(77);
-                        let vw = GetSystemMetrics(78).max(GetSystemMetrics(0)).max(1);
-                        let vh = GetSystemMetrics(79).max(GetSystemMetrics(1)).max(1);
-                        let pw = GetSystemMetrics(0).max(1);
-                        let ph = GetSystemMetrics(1).max(1);
-                        let mut buttons = 0u32;
-                        if (GetAsyncKeyState(0x01) as u16 & 0x8000) != 0 { buttons |= 1; }
-                        if (GetAsyncKeyState(0x04) as u16 & 0x8000) != 0 { buttons |= 2; }
-                        if (GetAsyncKeyState(0x02) as u16 & 0x8000) != 0 { buttons |= 4; }
-
-                        let mut fullscreen = false;
-                        let fg = GetForegroundWindow();
-                        if !fg.is_null() {
-                            let mut fg_pid = 0u32;
-                            GetWindowThreadProcessId(fg, &mut fg_pid);
-                            if fg_pid != 0 && fg_pid != self_pid && GetWindowRect(fg, &mut rc) != 0 {
-                                if rc.left <= 0 && rc.top <= 0 && (rc.right - rc.left) >= pw && (rc.bottom - rc.top) >= ph {
-                                    fullscreen = true;
-                                }
-                            }
-                        }
-
-                        let sig = (pt.x, pt.y, buttons, fullscreen);
-                        if sig != last_sig {
-                            last_sig = sig;
-                            store_and_emit(
-                                &app,
-                                &shared,
-                                PointerPayload {
-                                    x: pt.x as f64,
-                                    y: pt.y as f64,
-                                    origin_x: vx as f64,
-                                    origin_y: vy as f64,
-                                    width: vw as f64,
-                                    height: vh as f64,
-                                    covered: false,
-                                    buttons,
-                                    wheel: 0.0,
-                                    text_cursor: false,
-                                    fullscreen,
-                                    busy: false,
-                                    dpr: 0.0,
-                                },
-                            );
-                        }
-                    }
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn spawn_sampler(
+    app: AppHandle,
+    shared: Arc<BridgeShared>,
+    mut sample: impl FnMut() -> Option<PointerPayload> + Send + 'static,
+    drain: fn() -> f64,
+) {
+    shared.native_connected.store(true, Ordering::SeqCst);
+    std::thread::spawn(move || {
+        let mut last = None;
+        loop {
+            if let Some(mut p) = sample() {
+                let wheel = drain();
+                if wheel != 0.0 || last.as_ref() != Some(&p) {
+                    last = Some(p.clone());
+                    p.wheel = wheel;
+                    store_and_emit(&app, &shared, p);
                 }
-                std::thread::sleep(std::time::Duration::from_millis(12));
             }
-        });
-    }
+            std::thread::sleep(std::time::Duration::from_millis(12));
+        }
+    });
 }
 
 #[cfg(target_os = "macos")]
-mod macos_pointer {
-    use super::*;
-    use std::ffi::c_void;
-
-    #[repr(C)]
-    struct CGPoint {
-        x: f64,
-        y: f64,
-    }
-
-    #[link(name = "CoreGraphics", kind = "framework")]
-    extern "C" {
-        fn CGEventCreate(source: *const c_void) -> *const c_void;
-        fn CGEventGetLocation(event: *const c_void) -> CGPoint;
-        fn CGEventSourceButtonState(state_id: i32, button: u32) -> bool;
-        fn CGMainDisplayID() -> u32;
-        fn CGDisplayPixelsWide(display: u32) -> usize;
-        fn CGDisplayPixelsHigh(display: u32) -> usize;
-    }
-
-    #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
-        fn CFRelease(cf: *const c_void);
-    }
-
-    pub fn sample_once() -> Option<PointerPayload> {
-        unsafe {
-            let ev = CGEventCreate(std::ptr::null());
-            if ev.is_null() {
-                return None;
-            }
-            let pt = CGEventGetLocation(ev);
-            CFRelease(ev);
-            let disp = CGMainDisplayID();
-            let sw = CGDisplayPixelsWide(disp).max(1) as f64;
-            let sh = CGDisplayPixelsHigh(disp).max(1) as f64;
-            let mut buttons = 0u32;
-            if CGEventSourceButtonState(1, 0) { buttons |= 1; }
-            if CGEventSourceButtonState(1, 2) { buttons |= 2; }
-            if CGEventSourceButtonState(1, 1) { buttons |= 4; }
-            Some(PointerPayload {
-                x: pt.x,
-                y: pt.y,
-                origin_x: 0.0,
-                origin_y: 0.0,
-                width: sw,
-                height: sh,
-                covered: false,
-                buttons,
-                wheel: 0.0,
-                text_cursor: false,
-                fullscreen: false,
-                busy: false,
-                dpr: 1.0,
-            })
-        }
-    }
-
-    pub fn spawn(app: AppHandle, shared: Arc<BridgeShared>) {
-        shared.native_connected.store(true, Ordering::SeqCst);
-        std::thread::spawn(move || {
-            let mut last_sig = (i32::MIN, i32::MIN, 0u32);
-            loop {
-                if let Some(p) = sample_once() {
-                    let sig = (p.x.round() as i32, p.y.round() as i32, p.buttons);
-                    if sig != last_sig {
-                        last_sig = sig;
-                        store_and_emit(&app, &shared, p);
-                    }
-                }
-                std::thread::sleep(std::time::Duration::from_millis(12));
-            }
-        });
-    }
-}
+#[path = "macos_pointer.rs"]
+mod macos_pointer;
 
 pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
     #[cfg(target_os = "linux")]
@@ -498,9 +309,10 @@ pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
             {
                 Ok(builder) => match builder.build().await {
                     Ok(conn) => {
-                        if let Ok(mut guard) = shared_dbus.dbus_conn.lock() {
-                            *guard = Some(conn.clone());
-                        }
+                        tauri::async_runtime::spawn(crate::gnome::sync(
+                            conn.clone(),
+                            shared_dbus.flags.subscribe(),
+                        ));
                         setup_linux_desktop_bridge(&conn).await;
                         std::future::pending::<()>().await;
                     }
@@ -547,10 +359,26 @@ pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
                 let _ = conn.flush();
             }
 
-            let mut last_sig = (i16::MIN, i16::MIN, 0u32);
+            let mut desktop = crate::x11_state::Desktop::new(&conn, root);
+            let toggle = crate::x11_state::bind_toggle(&conn, root);
+            let mut last_toggle = None;
+            let mut next_check = std::time::Instant::now();
+            let mut fullscreen = false;
+            let mut last_sig = None;
             loop {
                 let mut wheel = 0.0f64;
                 while let Ok(Some(ev)) = conn.poll_for_event() {
+                    if let Event::KeyPress(key) = &ev {
+                        if Some(key.detail) == toggle
+                            && last_toggle.is_none_or(|t| key.time.wrapping_sub(t) > 500)
+                        {
+                            let _ = app_x11.emit("hotkey", ());
+                        }
+                        last_toggle = Some(key.time);
+                    }
+                    if let Event::XfixesCursorNotify(change) = &ev {
+                        desktop.cursor_changed(&conn, change.name);
+                    }
                     if let Event::XinputRawButtonPress(bp) = ev {
                         if bp.detail == 4 {
                             wheel -= 1.0;
@@ -559,16 +387,50 @@ pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
                         }
                     }
                 }
-                if !shared_x11.dbus_connected.load(Ordering::Relaxed) || wheel != 0.0 {
+                let connected = shared_x11.dbus_connected.load(Ordering::Acquire);
+                if !connected && std::time::Instant::now() >= next_check {
+                    fullscreen = desktop.fullscreen(&conn).unwrap_or(false);
+                    next_check = std::time::Instant::now() + std::time::Duration::from_millis(150);
+                }
+                let hide = {
+                    let flags = shared_x11.flags.borrow();
+                    !flags.ready && flags.hide
+                };
+                desktop.set_hidden(&conn, hide);
+                let use_buttons = connected && shared_x11.kde.lock().unwrap().active;
+                if connected {
+                    last_sig = None;
+                }
+                if connected && !use_buttons && wheel != 0.0 {
+                    supplement(&app_x11, &shared_x11, None, wheel);
+                }
+                if !connected || use_buttons {
                     if let Ok(cookie) = conn.query_pointer(root) {
                         if let Ok(reply) = cookie.reply() {
                             let mask: u16 = reply.mask.into();
                             let mut buttons = 0u32;
-                            if (mask & 0x0100) != 0 { buttons |= 1; }
-                            if (mask & 0x0200) != 0 { buttons |= 2; }
-                            if (mask & 0x0400) != 0 { buttons |= 4; }
-                            let sig = (reply.root_x, reply.root_y, buttons);
-                            if sig != last_sig || wheel != 0.0 {
+                            if (mask & 0x0100) != 0 {
+                                buttons |= 1;
+                            }
+                            if (mask & 0x0200) != 0 {
+                                buttons |= 2;
+                            }
+                            if (mask & 0x0400) != 0 {
+                                buttons |= 4;
+                            }
+                            let sig = Some((
+                                reply.root_x,
+                                reply.root_y,
+                                buttons,
+                                fullscreen,
+                                desktop.busy,
+                                desktop.text,
+                            ));
+                            if use_buttons {
+                                let mut kde = shared_x11.kde.lock().unwrap();
+                                kde.x11 = buttons;
+                                supplement(&app_x11, &shared_x11, Some(kde.current()), wheel);
+                            } else if sig != last_sig || wheel != 0.0 {
                                 last_sig = sig;
                                 store_and_emit(
                                     &app_x11,
@@ -583,9 +445,9 @@ pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
                                         covered: false,
                                         buttons,
                                         wheel,
-                                        text_cursor: false,
-                                        fullscreen: false,
-                                        busy: false,
+                                        text_cursor: desktop.text,
+                                        fullscreen,
+                                        busy: desktop.busy,
                                         dpr: 1.0,
                                     },
                                 );
@@ -608,46 +470,10 @@ pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
 pub fn forward_gnome_flags(shared: &Arc<BridgeShared>, hide_cursor: bool, hotkey: String) {
     #[cfg(target_os = "linux")]
     {
-        let prev_hide = shared.last_hide.swap(hide_cursor, Ordering::SeqCst);
-        let hotkey_changed = {
-            let mut g = shared.last_hotkey.lock().unwrap();
-            if *g != hotkey {
-                *g = hotkey.clone();
-                true
-            } else {
-                false
-            }
-        };
-        if !shared.dbus_connected.load(Ordering::Relaxed) {
-            return;
-        }
-        let conn = shared.dbus_conn.lock().ok().and_then(|g| g.clone());
-        if let Some(conn) = conn {
-            tauri::async_runtime::spawn(async move {
-                if prev_hide != hide_cursor {
-                    let _ = conn
-                        .call_method(
-                            Some("org.gnome.Shell"),
-                            "/com/paopao",
-                            Some("com.paopao.cursor"),
-                            "Hide",
-                            &(hide_cursor,),
-                        )
-                        .await;
-                }
-                if hotkey_changed {
-                    let _ = conn
-                        .call_method(
-                            Some("org.gnome.Shell"),
-                            "/com/paopao",
-                            Some("com.paopao.cursor"),
-                            "Hotkey",
-                            &(hotkey.as_str(),),
-                        )
-                        .await;
-                }
-            });
-        }
+        shared.flags.send_modify(|state| {
+            state.hide = hide_cursor;
+            state.hotkey = hotkey;
+        });
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -664,10 +490,14 @@ pub fn get_status(shared: &BridgeShared) -> BridgeStatus {
         let dbus_ok = shared.dbus_connected.load(Ordering::Relaxed);
         let native_ok = shared.native_connected.load(Ordering::Relaxed);
 
-        let ext_dir = std::env::var("HOME")
-            .ok()
-            .map(|h| std::path::PathBuf::from(h).join(".local/share/gnome-shell/extensions/paopao-cursor@local"));
-        let ext_installed = ext_dir.as_ref().map(|p| p.join("extension.js").exists()).unwrap_or(false);
+        let ext_dir = std::env::var("HOME").ok().map(|h| {
+            std::path::PathBuf::from(h)
+                .join(".local/share/gnome-shell/extensions/paopao-cursor@local")
+        });
+        let ext_installed = ext_dir
+            .as_ref()
+            .map(|p| p.join("extension.js").exists())
+            .unwrap_or(false);
 
         let (backend, connected) = if dbus_ok {
             (
@@ -676,14 +506,15 @@ pub fn get_status(shared: &BridgeShared) -> BridgeStatus {
             )
         } else if native_ok {
             (
-                if session == "wayland" { "XWayland".to_string() } else { "X11".to_string() },
+                if session == "wayland" {
+                    "XWayland".to_string()
+                } else {
+                    "X11".to_string()
+                },
                 true,
             )
         } else {
-            (
-                format!("{} ({})", desktop, session),
-                false,
-            )
+            (format!("{} ({})", desktop, session), false)
         };
 
         BridgeStatus {
@@ -721,10 +552,25 @@ pub fn get_status(shared: &BridgeShared) -> BridgeStatus {
 pub fn install_gnome_ext() -> Result<String, String> {
     #[cfg(target_os = "linux")]
     {
-        write_and_enable_gnome_ext(None)
+        write_and_enable_gnome_ext()
     }
     #[cfg(not(target_os = "linux"))]
     {
         Ok("UNSUPPORTED".to_string())
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn kde_native_buttons_override_xwayland_including_release() {
+    let mut kde = KdeButtons {
+        active: true,
+        x11: 1,
+        native: None,
+    };
+    assert_eq!(kde.current(), 1);
+    kde.native = Some(6);
+    assert_eq!(kde.current(), 6);
+    kde.native = Some(0);
+    assert_eq!(kde.current(), 0);
 }

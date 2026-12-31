@@ -9,12 +9,15 @@ function tell() {
   const s = workspace.virtualScreenGeometry;
   const w = workspace.activeWindow;
   const f = w && w.fullScreen && w.frameGeometry;
-  const hidden = ['overview', 'windowview', 'desktopgrid'].some((e) => workspace.isEffectActive(e));
+  const hidden = ['overview', 'windowview', 'desktopgrid'].some((e) => typeof workspace.isEffectActive === "function" && workspace.isEffectActive(e));
   const full = f && p.x >= f.x && p.y >= f.y && p.x < f.x + f.width && p.y < f.y + f.height;
+  // -1 keeps the last native button state when the scripting API lacks it.
+  const qt = workspace.mouseButtons;
+  const buttons = typeof qt === 'number' ? (qt & 1) | ((qt & 4) >> 1) | ((qt & 2) << 1) : -1;
   callDBus(APP, '/', APP, 'At', [
     Math.round(p.x), Math.round(p.y),
     s.x, s.y, s.width, s.height,
-    hidden ? 1 : 0, 0, 0, 1, full ? 1 : 0,
+    hidden ? 1 : 0, buttons, 0, 1, full ? 1 : 0,
   ].join(' '));
 }
 
@@ -29,3 +32,8 @@ beat.interval = 500;
 beat.timeout.connect(tell);
 beat.start();
 tell();
+
+if (typeof registerShortcut === 'function') {
+  registerShortcut('PaopaoCursorToggle', 'Pause Paopao Cursor', 'Alt+Shift+D',
+    () => callDBus(APP, '/', APP, 'Key'));
+}

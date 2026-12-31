@@ -1,3 +1,4 @@
+import { createFrameGate } from './frame_gate.js';
 import { PaopaoRig } from '../engine/paopao_rig.js';
 import { PaopaoController } from '../engine/paopao_controller.js';
 import { PaopaoAudioEngine } from '../engine/audio_engine.js';
@@ -20,11 +21,6 @@ if (!isTauri) {
       const idx = (PAOPAO_LIST.indexOf(store.now.paopao) + 1) % PAOPAO_LIST.length;
       store.set({ paopao: PAOPAO_LIST[idx] });
     };
-  }
-} else {
-  const nav = performance.getEntriesByType('navigation')[0];
-  if (!nav || nav.type !== 'reload') {
-    store.set({ enabled: true });
   }
 }
 
@@ -60,7 +56,23 @@ let lastClickMs = -1e9;
 let prevBehaviorMode = store.now.behaviorMode;
 let curOpacity = 1.0;
 let lastFrameMs = performance.now();
-let lastRenderMs = 0;
+const shouldRender = createFrameGate();
+let gotFirstInput = false;
+let lastFlags = '';
+function syncCursor(cfg) {
+  if (!isTauri) return;
+  const flags = {
+    enabled: gotFirstInput && cfg.enabled && !input.covered && !(cfg.hideInFullscreen && input.fullscreen),
+    keepPointer: cfg.mark === 'own',
+    hotkey: cfg.hotkey,
+  };
+  const key = JSON.stringify(flags);
+  if (key === lastFlags) return;
+  lastFlags = key;
+  store.invoke('sync_runtime_flags', flags).catch(() => {
+    if (lastFlags === key) lastFlags = '';
+  });
+}
 let smoothDt = 1 / 60;
 let lastMarkKey = '';
 
@@ -70,18 +82,15 @@ function syncSettingsToRuntime(cfg) {
     prevBehaviorMode = cfg.behaviorMode;
     controller.onBehaviorModeChanged(cfg.behaviorMode, getBounds());
   }
-  if (cfg.behaviorMode === 'stationary' && cfg.stationaryPos) {
-    controller.setPosition(cfg.stationaryPos.x, cfg.stationaryPos.y);
-  }
-  if (isTauri) {
-    store.invoke('sync_runtime_flags', {
-      enabled: cfg.enabled,
-      keepPointer: cfg.mark === 'own',
-      hotkey: cfg.hotkey,
-      paopao: cfg.paopao,
-      behaviorMode: cfg.behaviorMode,
-    }).catch(() => {});
-  }
+  restoreDock(cfg);
+  syncCursor(cfg);
+}
+
+function restoreDock(cfg) {
+  if (cfg.behaviorMode !== 'stationary' || !cfg.stationaryPos) return;
+  const { x, y } = cfg.stationaryPos;
+  const b = getBounds();
+  controller.setPosition(Math.min(b.maxX, Math.max(b.minX, x)), Math.min(b.maxY, Math.max(b.minY, y)));
 }
 
 function getBounds() {
@@ -98,7 +107,20 @@ function getBounds() {
 store.on(syncSettingsToRuntime);
 syncSettingsToRuntime(store.now);
 
-let gotFirstInput = false;
+store.listen('dock', (p) => {
+  const b = getBounds();
+  const map = {
+    br: { x: b.maxX, y: b.maxY },
+    bl: { x: b.minX, y: b.maxY },
+    tr: { x: b.maxX, y: b.minY },
+    tl: { x: b.minX, y: b.minY },
+  };
+  const pos = map[p?.corner] || p?.pos;
+  if (pos) {
+    store.set({ behaviorMode: 'stationary', stationaryPos: pos });
+  }
+});
+
 
 if (isTauri) {
   Promise.resolve(store.listen('input', (p) => {
@@ -114,11 +136,13 @@ if (isTauri) {
     if (!gotFirstInput) {
       gotFirstInput = true;
       controller.reset(input.cursorX, input.cursorY);
+      restoreDock(store.now);
     }
     input.textCursor = !!p.textCursor;
     input.fullscreen = !!p.fullscreen;
     input.covered = !!p.covered;
     input.busy = !!p.busy;
+    syncCursor(store.now);
 
     const btns = p.buttons | 0;
     const leftDown = (btns & 1) !== 0;
@@ -140,21 +164,6 @@ if (isTauri) {
 
   store.listen('demo', (p) => {
     if (p?.clip) controller.triggerDemo(p.clip, p.duration || 2.6);
-  });
-
-  store.listen('dock', (p) => {
-    const b = getBounds();
-    const map = {
-      br: { x: b.maxX, y: b.maxY },
-      bl: { x: b.minX, y: b.maxY },
-      tr: { x: b.maxX, y: b.minY },
-      tl: { x: b.minX, y: b.minY },
-    };
-    const pos = map[p?.corner] || p?.pos;
-    if (pos) {
-      store.set({ behaviorMode: 'stationary', stationaryPos: pos });
-      controller.setPosition(pos.x, pos.y);
-    }
   });
 
   store.listen('hotkey', () => {
@@ -222,17 +231,12 @@ function drawClickMark(nowMs, cfg, visible) {
 function tick(nowMs) {
   requestAnimationFrame(tick);
   const cfg = store.now;
-  const cap = cfg.fpsCap || 60;
-  if (cap < 115) {
-    const minInterval = 1000 / Math.max(30, cap);
-    if (nowMs - lastRenderMs < minInterval * 0.72) return;
-  }
+  if (!shouldRender(nowMs, cfg.fpsCap)) return;
 
   const rawDt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
   smoothDt = smoothDt * 0.70 + rawDt * 0.30;
   const dt = Math.abs(rawDt - smoothDt) > 0.015 ? rawDt : smoothDt;
   lastFrameMs = nowMs;
-  lastRenderMs = nowMs;
 
   const hidden = !cfg.enabled || input.covered || (cfg.hideInFullscreen && input.fullscreen);
   const normalOp = cfg.normalOpacityPct / 100;

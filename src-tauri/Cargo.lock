@@ -2074,7 +2074,7 @@ dependencies = [
 
 [[package]]
 name = "paopao-cursor"
-version = "1.0.3"
+version = "1.0.0"
 dependencies = [
  "cairo-rs",
  "gdk",
@@ -2084,7 +2084,9 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+ "tokio",
  "webkit2gtk",
+ "windows-sys 0.61.2",
  "x11rb",
  "zbus",
 ]
