@@ -52,11 +52,11 @@
 
 | 平台 | 发行文件 | 说明 |
 | :--- | :--- | :--- |
-| **Windows (x64 绿色便携版)** | `PaopaoCursor-windows-x64.exe` | **免安装单文件**，下载后直接双击运行（支持系统托盘与全局鼠标追踪） |
+| **Windows** | `PaopaoCursor-windows-x64.exe` | **免安装单文件**，下载后直接双击运行（支持系统托盘与全局鼠标追踪） |
 | **Windows (x64 安装版)** | `PaopaoCursor-windows-x64-setup.exe` / `.msi` | 双击向导安装到系统 |
 | **Linux (x64 单文件)** | `PaopaoCursor-linux-x64.AppImage` | 赋予可执行权限（`chmod +x`）后直接运行 |
 | **Linux (Ubuntu / Debian)** | `PaopaoCursor-linux-x64.deb` | `sudo apt install ./PaopaoCursor-linux-x64.deb` |
-| **Linux (绿色便携包)** | `PaopaoCursor-linux-x64-portable.tar.gz` | 解压后运行 `./PaopaoCursor`（内含 GNOME/KDE Wayland 扩展） |
+| **Linux ** | `PaopaoCursor-linux-x64-portable.tar.gz` | 解压后运行 `./PaopaoCursor`（内含 GNOME/KDE Wayland 扩展） |
 | **macOS (Apple Silicon / Intel)** | `PaopaoCursor-macos-aarch64.dmg` / `x64.dmg` | 挂载后拖入 Applications 即可运行 |
 
 > 推送 `v*` 标签（如 `v1.0.0`）或在 GitHub Actions 手动触发 `.github/workflows/release.yml`，即可自动构建全部平台的绿色便携版与安装包并发布至 Releases。
@@ -126,12 +126,6 @@ npm run preview-sheet
 * **GNOME Shell 45–51**：在桌面端控制面板点击「安装 GNOME 扩展」，或手动复制 `linux-bridge/gnome-extension/` 至 `~/.local/share/gnome-shell/extensions/paopao-cursor@local` 后执行 `gnome-extensions enable paopao-cursor@local`（Wayland 首次安装后注销重登生效）。
 * **KDE Plasma 6**：在 KWin 脚本设置中导入并启用 `linux-bridge/kwin/paopao-cursor.js`。
 
-### 6. 发布新版本 Release
-
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
 
 ---
 
