@@ -48,15 +48,18 @@
 
 ## Releases 下载与安装
 
-前往 [GitHub Releases](https://github.com/0dusk0/paopao-cursor/releases) 下载对应平台的预编译安装包：
+前往 [GitHub Releases](https://github.com/0dusk0/paopao-cursor/releases) 直接下载对应平台开箱即用的便携版或安装包：
 
-| 平台 | 发行格式 | 说明 |
+| 平台 | 发行文件 | 说明 |
 | :--- | :--- | :--- |
-| **Linux (Ubuntu / Debian / Arch 等)** | `.deb` / `.AppImage` | 安装 `.deb` 或直接赋予 `.AppImage` 可执行权限后运行；GNOME Wayland 用户可在面板中一键安装扩展以启用全屏原生指针追踪 |
-| **Windows (x64)** | `.exe` (NSIS) / `.msi` | 双击安装运行，支持系统托盘切换角色与活动模式 |
-| **macOS (Apple Silicon / Intel)** | `.dmg` | 拖入 Applications 即可运行 |
+| **Windows (x64 绿色便携版)** | `PaopaoCursor-windows-x64.exe` | **免安装单文件**，下载后直接双击运行（支持系统托盘与全局鼠标追踪） |
+| **Windows (x64 安装版)** | `PaopaoCursor-windows-x64-setup.exe` / `.msi` | 双击向导安装到系统 |
+| **Linux (x64 单文件)** | `PaopaoCursor-linux-x64.AppImage` | 赋予可执行权限（`chmod +x`）后直接运行 |
+| **Linux (Ubuntu / Debian)** | `PaopaoCursor-linux-x64.deb` | `sudo apt install ./PaopaoCursor-linux-x64.deb` |
+| **Linux (绿色便携包)** | `PaopaoCursor-linux-x64-portable.tar.gz` | 解压后运行 `./PaopaoCursor`（内含 GNOME/KDE Wayland 扩展） |
+| **macOS (Apple Silicon / Intel)** | `PaopaoCursor-macos-aarch64.dmg` / `x64.dmg` | 挂载后拖入 Applications 即可运行 |
 
-> 推送 `v*` 标签（如 `v1.0.0`）或手动触发 GitHub Actions 工作流 `.github/workflows/release.yml`，即可自动为 Linux / Windows / macOS 构建并发布新的 Release。
+> 推送 `v*` 标签（如 `v1.0.0`）或在 GitHub Actions 手动触发 `.github/workflows/release.yml`，即可自动构建全部平台的绿色便携版与安装包并发布至 Releases。
 
 ---
 

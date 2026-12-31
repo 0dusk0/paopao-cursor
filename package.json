@@ -8,6 +8,7 @@
     "web": "node scripts/dev-server.mjs",
     "preview-sheet": "node scripts/generate-previews.mjs",
     "preview-gif": "node scripts/generate-gifs.mjs",
+    "package:linux": "node scripts/package-linux.mjs",
     "tauri:dev": "npx -y @tauri-apps/cli@2 dev",
     "tauri:build": "npx -y @tauri-apps/cli@2 build"
   }

@@ -5,22 +5,33 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag'
+        required: false
+        default: 'v1.0.0'
 
 jobs:
-  publish-tauri:
-    permissions:
-      contents: write
+  build:
     strategy:
       fail-fast: false
       matrix:
         include:
           - platform: ubuntu-22.04
+            id: linux-x64
+            target: ''
             args: ''
           - platform: windows-latest
+            id: windows-x64
+            target: ''
             args: ''
           - platform: macos-latest
+            id: macos-aarch64
+            target: aarch64-apple-darwin
             args: '--target aarch64-apple-darwin'
           - platform: macos-latest
+            id: macos-x64
+            target: x86_64-apple-darwin
             args: '--target x86_64-apple-darwin'
 
     runs-on: ${{ matrix.platform }}
@@ -33,22 +44,124 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.target }}
 
       - name: Install Linux dependencies
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev
 
-      - uses: tauri-apps/tauri-action@v0
+      - name: Build Tauri bundle
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NO_STRIP: 'true'
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: npx -y @tauri-apps/cli@2 build ${{ matrix.args }}
+
+      - name: Collect Windows packages
+        if: matrix.id == 'windows-x64'
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          cp src-tauri/target/release/paopao-cursor.exe release-assets/PaopaoCursor-windows-x64.exe
+          for f in src-tauri/target/release/bundle/nsis/*.exe; do
+            if [ -f "$f" ]; then cp "$f" release-assets/PaopaoCursor-windows-x64-setup.exe; fi
+          done
+          for f in src-tauri/target/release/bundle/msi/*.msi; do
+            if [ -f "$f" ]; then cp "$f" release-assets/PaopaoCursor-windows-x64.msi; fi
+          done
+          ls -lh release-assets
+
+      - name: Collect Linux packages
+        if: matrix.id == 'linux-x64'
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          for f in src-tauri/target/release/bundle/deb/*.deb; do
+            if [ -f "$f" ]; then cp "$f" release-assets/PaopaoCursor-linux-x64.deb; fi
+          done
+          for f in src-tauri/target/release/bundle/appimage/*.AppImage; do
+            if [ -f "$f" ]; then cp "$f" release-assets/PaopaoCursor-linux-x64.AppImage; fi
+          done
+          mkdir -p staging/PaopaoCursor-linux-x64
+          cp src-tauri/target/release/paopao-cursor staging/PaopaoCursor-linux-x64/PaopaoCursor
+          chmod +x staging/PaopaoCursor-linux-x64/PaopaoCursor
+          cp -r linux-bridge staging/PaopaoCursor-linux-x64/
+          cp README.md LICENSE staging/PaopaoCursor-linux-x64/
+          tar -czf release-assets/PaopaoCursor-linux-x64-portable.tar.gz -C staging PaopaoCursor-linux-x64
+          ls -lh release-assets
+
+      - name: Collect macOS packages
+        if: startsWith(matrix.id, 'macos-')
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          for f in src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg; do
+            if [ -f "$f" ]; then cp "$f" "release-assets/PaopaoCursor-${{ matrix.id }}.dmg"; fi
+          done
+          if [ -z "$(ls -A release-assets)" ]; then
+            for app in src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app; do
+              if [ -d "$app" ]; then
+                tar -czf "release-assets/PaopaoCursor-${{ matrix.id }}.app.tar.gz" -C "$(dirname "$app")" "$(basename "$app")"
+              fi
+            done
+          fi
+          ls -lh release-assets
+
+      - uses: actions/upload-artifact@v4
         with:
-          tauriScript: npx -y @tauri-apps/cli@2
-          tagName: v__VERSION__
-          releaseName: 'Paopao Cursor v__VERSION__'
-          releaseBody: 'Paopao Cursor desktop release for Linux, Windows, and macOS.'
-          releaseDraft: false
-          prerelease: false
-          args: ${{ matrix.args }}
+          name: assets-${{ matrix.id }}
+          path: release-assets/*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: all-assets
+          merge-multiple: true
+
+      - name: Generate checksums and release notes
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
+            TAG="${{ inputs.tag || 'v1.0.0' }}"
+          fi
+          echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
+          (cd all-assets && sha256sum * > SHA256SUMS.txt)
+          cat <<EOF > release-notes.md
+          ## 龙泡泡桌面指针 ${TAG}
+
+          支持 **夕泡泡（Dusk）**、**黍泡泡（Shu）**、**年泡泡（Nian）** 与 **祀泡泡（Si）** 四角色热切换的跨平台桌面伴侣应用，采用真 3D 透视解析 SDF 渲染（WebGL GPU + CPU 回退）、二阶弹簧挂饰物理与多活动模式。
+
+          ### 直接下载使用
+
+          | 平台 | 推荐文件 | 使用方式 |
+          | :--- | :--- | :--- |
+          | **Windows (x64 绿色便携版)** | \`PaopaoCursor-windows-x64.exe\` | 免安装单文件，下载后直接双击运行 |
+          | **Windows (x64 安装版)** | \`PaopaoCursor-windows-x64-setup.exe\` / \`.msi\` | 双击安装向导安装到系统 |
+          | **Linux (x64 单文件)** | \`PaopaoCursor-linux-x64.AppImage\` | \`chmod +x\` 后直接运行 |
+          | **Linux (Debian / Ubuntu)** | \`PaopaoCursor-linux-x64.deb\` | \`sudo apt install ./PaopaoCursor-linux-x64.deb\` |
+          | **Linux (绿色便携包)** | \`PaopaoCursor-linux-x64-portable.tar.gz\` | 解压后运行 \`./PaopaoCursor\`（附带 GNOME/KDE 桥接脚本） |
+          | **macOS (Apple Silicon)** | \`PaopaoCursor-macos-aarch64.dmg\` | 挂载镜像后拖入 Applications 运行 |
+          | **macOS (Intel)** | \`PaopaoCursor-macos-x64.dmg\` | 挂载镜像后拖入 Applications 运行 |
+
+          ### 使用提示
+
+          * 启动后直接显示透明置顶龙泡泡与控制面板；关闭控制面板会最小化至系统托盘继续运行。
+          * 右键点击系统托盘图标可随时切换角色、活动模式（跟随鼠标 / 自由散步 / 原地停驻）、演示动作（开心蹦跳 / 拉长豆 / 眩晕 / 睡觉）或重新打开控制面板。
+          * 桌面互动支持：左/右键点击扑跳、按住拖动前推、滚轮平滑翻滚、中键拉长豆、轻柔左右轻抚开心、快速剧烈晃动触发眩晕。
+          * Linux GNOME Wayland 用户可在控制面板中点击「安装 GNOME 扩展」以在原生 Wayland 窗口上启用全屏鼠标追踪。
+          EOF
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: 龙泡泡桌面指针 ${{ env.RELEASE_TAG }}
+          body_path: release-notes.md
+          make_latest: true
+          files: all-assets/*
