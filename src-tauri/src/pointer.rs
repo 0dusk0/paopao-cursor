@@ -330,8 +330,7 @@ pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
             use x11rb::protocol::xproto::ConnectionExt as _;
             use x11rb::protocol::Event;
 
-            let conn_res = x11rb::connect(None).or_else(|_| x11rb::connect(Some(":0")));
-            let Ok((conn, screen_num)) = conn_res else {
+            let Ok((conn, screen_num)) = x11rb::connect(None) else {
                 return;
             };
             let screen = &conn.setup().roots[screen_num];

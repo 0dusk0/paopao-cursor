@@ -125,7 +125,7 @@ npm run preview-sheet
 
 * **GNOME Shell 45–51**：在桌面端控制面板点击「安装 GNOME 扩展」，或手动复制 `linux-bridge/gnome-extension/` 至 `~/.local/share/gnome-shell/extensions/paopao-cursor@local` 后执行 `gnome-extensions enable paopao-cursor@local`（Wayland 首次安装后注销重登生效）。
 * **KDE Plasma 6** 启动时自动载入位置脚本。X11 和 XWayland 能提供的鼠标按键会合并进位置数据。在原生 Wayland 窗口上需要额外启用 [KWin 按键插件](linux-bridge/kwin/buttons/README.md) 才能完整响应按键。
-* **GNOME** 仅在点击安装按钮后写入扩展，不改动全局扩展开关。若系统停用了用户扩展，可自行决定是否启用。
+* **GNOME** 仅在点击安装按钮后写入扩展，不改动全局扩展开关。纯 Wayland 会话需要加载随程序提供的新版扩展，才能让悬浮窗置顶并跟随全局鼠标。已有 XWayland 的会话可用 `GDK_BACKEND=wayland` 显式选择原生 Wayland。Wayland 会话缺少系统托盘服务时，关闭控制面板会退出应用。
 * **macOS** 若滚轮或 Option+Shift+D 无响应，请检查系统的输入监控权限。Windows、macOS 和 KDE Wayland 上自定义标记保留原生指针。
 
 ### 6. 回归测试

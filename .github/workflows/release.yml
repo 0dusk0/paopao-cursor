@@ -9,7 +9,7 @@ on:
       tag:
         description: 'Release tag'
         required: false
-        default: 'v1.0.4'
+        default: 'v1.0.5'
 
 jobs:
   build:
@@ -136,7 +136,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
-            TAG="${{ inputs.tag || 'v1.0.4' }}"
+            TAG="${{ inputs.tag || 'v1.0.5' }}"
           fi
           echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
           (cd all-assets && sha256sum * > SHA256SUMS.txt)
@@ -149,10 +149,9 @@ jobs:
 
           ## 本次更新
 
-          * 修复浏览器跨页面停靠导致的设置重置，重启后保留停驻位置和暂停状态。
-          * 帧率限制适配高刷新率显示器。Windows 和 macOS 加入滚轮采集，X11 增加全屏检测和忙碌指针识别。
-          * GNOME 扩展改为按需安装，重连时重新同步快捷键与光标，暂停或隐藏时恢复系统指针。
-          * KDE 按键状态与位置分开处理。原生 Wayland 窗口需要另行编译并启用 [KWin 按键插件](https://github.com/0dusk0/paopao-cursor/tree/__TAG__/linux-bridge/kwin/buttons)。
+          * 修复原生 GNOME Wayland 悬浮窗的置顶、点击穿透及指针坐标对齐。请更新随应用提供的 GNOME 扩展，首次安装后可能需要重新登录。
+          * Wayland 会话缺少托盘服务时，关闭控制面板即退出，避免旧版托盘回退触发 GTK 缩放警告。
+          * 仅使用会话提供的 X11 显示器，纯 Wayland 会话可直接启动。已有 XWayland 时可用 `GDK_BACKEND=wayland` 显式选择原生 Wayland。
 
           ## 核心特性
 

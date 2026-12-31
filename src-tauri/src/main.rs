@@ -12,30 +12,10 @@ fn main() {
         }
         if std::env::var_os("GDK_BACKEND").is_none()
             && std::env::var_os("WAYLAND_DISPLAY").is_some()
+            && std::env::var_os("DISPLAY").is_some()
         {
-            let has_x11 = std::env::var_os("DISPLAY").is_some()
-                || std::fs::read_dir("/tmp/.X11-unix")
-                    .map(|mut d| d.next().is_some())
-                    .unwrap_or(false);
-            if has_x11 {
-                if std::env::var_os("DISPLAY").is_none() {
-                    if let Ok(entries) = std::fs::read_dir("/tmp/.X11-unix") {
-                        for entry in entries.flatten() {
-                            if let Some(name) = entry.file_name().to_str() {
-                                if let Some(num) = name.strip_prefix('X') {
-                                    unsafe {
-                                        std::env::set_var("DISPLAY", format!(":{num}"));
-                                    }
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-                unsafe {
-                    std::env::set_var("GDK_BACKEND", "x11");
-                }
-            }
+            // Retain the XWayland path when this session actually supplies it.
+            std::env::set_var("GDK_BACKEND", "x11");
         }
     }
     paopao_cursor_lib::run();

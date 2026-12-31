@@ -146,6 +146,26 @@ fn setup_overlay_native(overlay: &tauri::WebviewWindow) {
 
     gtk_win.set_default_size(gw, gh);
     gtk_win.set_size_request(gw, gh);
+    if gtk_win.display().backend().is_wayland() {
+        // GTK can regenerate a toplevel input region while updating client-side
+        // decorations. Set the empty region before each frame is committed.
+        gtk_win.connect_draw(|w, _| {
+            if let Some(surface) = w.window() {
+                surface.input_shape_combine_region(&cairo::Region::create(), 0, 0);
+            }
+            glib::Propagation::Proceed
+        });
+        let _ = overlay.with_webview(|wv| {
+            wv.inner().set_background_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
+        });
+        gtk_win.realize();
+        if let Some(surface) = gtk_win.window() {
+            surface.input_shape_combine_region(&cairo::Region::create(), 0, 0);
+        }
+        gtk_win.show_all();
+        return;
+    }
+
     gtk_win.realize();
 
     if let Some(gdk_win) = gtk_win.window() {
@@ -366,6 +386,42 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn can_use_tray() -> bool {
+    use gdk::prelude::*;
+    use gtk::gio;
+
+    if !gdk::Display::default().is_some_and(|display| display.backend().is_wayland()) {
+        return true;
+    }
+
+    // Without a watcher, libayatana-appindicator falls back to GtkStatusIcon,
+    // whose widget and scale-factor handling require X11.
+    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
+        return false;
+    };
+    use gtk::glib::variant::ToVariant;
+    bus.call_sync(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "NameHasOwner",
+        Some(&("org.kde.StatusNotifierWatcher",).to_variant()),
+        None,
+        gio::DBusCallFlags::NO_AUTO_START,
+        1000,
+        gio::Cancellable::NONE,
+    )
+    .ok()
+    .and_then(|reply| reply.get::<(bool,)>())
+    .is_some_and(|(available,)| available)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn can_use_tray() -> bool {
+    true
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let bridge = Arc::new(BridgeShared::default());
@@ -383,7 +439,9 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
             setup_overlay(&handle);
-            let _ = setup_tray(&handle);
+            if can_use_tray() {
+                let _ = setup_tray(&handle);
+            }
             pointer::start_pointer_bridges(handle, bridge_for_setup);
             Ok(())
         })
@@ -391,7 +449,11 @@ pub fn run() {
             if window.label() == "dashboard" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    let _ = window.hide();
+                    if window.app_handle().tray_by_id("paopao-tray").is_some() {
+                        let _ = window.hide();
+                    } else {
+                        window.app_handle().exit(0);
+                    }
                 }
             }
         })

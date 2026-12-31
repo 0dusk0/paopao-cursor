@@ -24,7 +24,7 @@ export default class PaopaoCursorExtension extends Extension {
       Gio.BusType.SESSION,
       APP,
       0,
-      () => this._start(),
+      (_bus, _name, owner) => this._start(owner),
       () => this._stop()
     );
   }
@@ -39,8 +39,10 @@ export default class PaopaoCursorExtension extends Extension {
     this._tracker = null;
   }
 
-  _start() {
+  _start(owner) {
     this._stop();
+    this._appOwner = owner;
+    this._findOverlay(owner);
     this._tracker = global.backend.get_cursor_tracker?.() ?? Meta.CursorTracker.get_for_display(global.display);
     this._last = 0;
     this._moved = this._tracker.connect('position-invalidated', () => {
@@ -62,11 +64,47 @@ export default class PaopaoCursorExtension extends Extension {
     if (this._tracker && this._moved) this._tracker.disconnect(this._moved);
     if (this._pressed) global.display.disconnect(this._pressed);
     this._beat = 0;
+    this._appOwner = null;
+    this._overlay = null;
+    if (this._overlayWindows) {
+      global.display.disconnect(this._overlayWindows);
+      this._overlayWindows = 0;
+    }
     this._moved = 0;
     this._pressed = 0;
     this._told = '';
     this.Hide(false);
     this.Hotkey('');
+  }
+
+  _findOverlay(owner) {
+    // Only configure a Wayland window owned by the process holding the app's bus name.
+    const bus = Gio.DBus.session;
+    bus.call('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+      'GetConnectionUnixProcessID', new GLib.Variant('(s)', [owner]),
+      new GLib.VariantType('(u)'), Gio.DBusCallFlags.NONE, -1, null, (conn, result) => {
+        let pid;
+        try {
+          [pid] = conn.call_finish(result).deepUnpack();
+        } catch {
+          return;
+        }
+        if (this._appOwner !== owner) return;
+        const arrange = (win) => {
+          if (!win || win === this._overlay ||
+              win.get_client_type() !== Meta.WindowClientType.WAYLAND ||
+              win.get_pid() !== pid || win.get_title() !== 'Paopao Overlay') return;
+          this._overlay = win;
+          win.make_above();
+          win.stick();
+          win.move_frame(false, 0, 0);
+        };
+        // The app can acquire its bus name before the window is mapped.
+        this._overlayWindows = global.window_manager.connect('map', (_manager, actor) => {
+          arrange(actor.meta_window);
+        });
+        for (const actor of global.get_window_actors()) arrange(actor.meta_window);
+      });
   }
 
   _covered(x, y) {
@@ -109,9 +147,13 @@ export default class PaopaoCursorExtension extends Extension {
     }
     const covered = this._covered(x, y) ? 1 : 0;
     const full = this._isFullscreen() ? 1 : 0;
+    // Wayland toplevels are positioned by Mutter. Use the actual canvas origin
+    // so the marker stays under the pointer even below the Shell top bar.
+    const bounds = this._overlay?.get_frame_rect();
     const now = [
       Math.round(x), Math.round(y),
-      0, 0, global.screen_width, global.screen_height,
+      bounds?.x ?? 0, bounds?.y ?? 0,
+      bounds?.width ?? global.screen_width, bounds?.height ?? global.screen_height,
       covered, buttons, hotY, sprH, full,
     ].join(' ');
     if (now !== this._told) {
