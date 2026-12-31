@@ -59,7 +59,7 @@
 | **Linux ** | `PaopaoCursor-linux-x64-portable.tar.gz` | 解压后运行 `./PaopaoCursor`（内含 GNOME/KDE Wayland 扩展） |
 | **macOS (Apple Silicon / Intel)** | `PaopaoCursor-macos-aarch64.dmg` / `x64.dmg` | 挂载后拖入 Applications 即可运行 |
 
-> 推送 `v*` 标签（如 `v1.0.0`）或在 GitHub Actions 手动触发 `.github/workflows/release.yml`，即可自动构建全部平台的绿色便携版与安装包并发布至 Releases。
+
 
 ---
 
