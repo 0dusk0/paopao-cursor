@@ -221,6 +221,36 @@ vec3 mulT3(mat3 m, vec3 v) {
   return vec3(dot(m[0], v), dot(m[1], v), dot(m[2], v));
 }
 
+float evalDuskWaistRelief(vec3 q) {
+  if (q.y < 0.08) return 1.0;
+  float centerZ = mix(-0.27, 0.04, uLongAmt);
+  float centerY = mix(0.44, 0.74, uLongAmt);
+  float dz = q.z - centerZ, dy = q.y - centerY;
+  float uLocal = dz * uWaistRot.x + dy * uWaistRot.y;
+  if (abs(uLocal) > 0.30) return 1.0;
+  float vLocal = -dz * uWaistRot.y + dy * uWaistRot.x;
+  float u = uLocal - vLocal * mix(0.20, 0.0, uLongAmt);
+  if (abs(u) > 0.16) return 1.0;
+  float ax = abs(q.x);
+  float s = (ax + abs(vLocal) < 1e-5) ? 0.0 : atan(ax, vLocal) * 0.48;
+  if (s < 0.10 || s > 1.02) return 1.0;
+  vec2 p = vec2(u, s);
+  float d = sdSeg2D(p, vec2(-0.082, 0.16), vec2( 0.082, 0.16));
+  d = min(d, sdSeg2D(p, vec2( 0.082, 0.16), vec2( 0.082, 0.47)));
+  d = min(d, sdSeg2D(p, vec2( 0.082, 0.47), vec2(-0.082, 0.47)));
+  d = min(d, sdSeg2D(p, vec2(-0.082, 0.47), vec2(-0.082, 0.25)));
+  d = min(d, sdSeg2D(p, vec2(-0.082, 0.25), vec2( 0.012, 0.25)));
+  d = min(d, sdSeg2D(p, vec2( 0.012, 0.25), vec2( 0.012, 0.37)));
+  d = min(d, sdSeg2D(p, vec2(-0.082, 0.47), vec2(-0.082, 0.57)));
+  d = min(d, sdSeg2D(p, vec2(-0.082, 0.57), vec2( 0.082, 0.57)));
+  d = min(d, sdSeg2D(p, vec2( 0.082, 0.57), vec2( 0.082, 0.92)));
+  d = min(d, sdSeg2D(p, vec2( 0.082, 0.92), vec2(-0.082, 0.92)));
+  d = min(d, sdSeg2D(p, vec2(-0.082, 0.92), vec2(-0.082, 0.67)));
+  d = min(d, sdSeg2D(p, vec2(-0.082, 0.67), vec2( 0.012, 0.67)));
+  d = min(d, sdSeg2D(p, vec2( 0.012, 0.67), vec2( 0.012, 0.81)));
+  return d - 0.019;
+}
+
 float evalBody(vec3 q) {
   float frontW = smoothstep(-0.35, 0.35, q.z) * (1.0 - uLongAmt);
   float cheekW = 1.0 + ((uPaopao == 3) ? 0.098 : 0.085) * smoothstep(0.60, 0.10, q.y) * frontW;
@@ -231,7 +261,15 @@ float evalBody(vec3 q) {
   if (uLongAmt < 0.95) {
     d = mix(smax(d, 0.052 - q.y, 0.13), d, uLongAmt);
   }
-  return d * 0.94;
+  if (uPaopao == 0 && d < 0.06 && q.y > 0.08) {
+    float dPat = evalDuskWaistRelief(q);
+    if (dPat < 0.024) {
+      float fadeY = smoothstep(0.08, 0.15, q.y);
+      float relief = (1.0 - smoothstep(-0.004, 0.020, dPat)) * fadeY;
+      d -= relief * 0.017;
+    }
+  }
+  return d * ((uPaopao == 0) ? 0.86 : 0.94);
 }
 
 float evalHorns(vec3 q) {
@@ -619,41 +657,18 @@ vec4 evalBodyAlbedo(vec3 pLocal, vec3 nLocal, float aaWorld, out float accentMas
   }
 
   if (uPaopao == 0) {
-    float centerZ = mix(-0.27, 0.03, uLongAmt);
-    float centerY = mix(0.44, 0.62, uLongAmt);
-    float dz = q.z - centerZ, dy = q.y - centerY;
-    float uLocal = dz * uWaistRot.x + dy * uWaistRot.y;
-    float vLocal = -dz * uWaistRot.y + dy * uWaistRot.x;
-    if (q.y > 0.08 && abs(uLocal) < 0.34) {
-      float u = uLocal - vLocal * mix(0.24, 0.0, uLongAmt);
-      float v = vLocal;
-      float aa = max(0.008, aaWorld * 1.40);
-      if (abs(u) < 0.147 && abs(v) < 0.56) {
-        float flankVis = smoothstep(0.24, 0.46, abs(nLocal.x));
-        float dBand = max(abs(u) - 0.092, abs(v) - 0.50);
-        vec2 uv = vec2(u, v);
-        float dKey = min(
-          min(sdSeg2D(uv, vec2(-0.050, -0.18), vec2(-0.050, 0.16)),
-              sdSeg2D(uv, vec2(-0.050,  0.16), vec2( 0.048, 0.16))),
-          min(sdSeg2D(uv, vec2( 0.048,  0.16), vec2( 0.048, -0.08)),
-              sdSeg2D(uv, vec2( 0.048, -0.08), vec2(-0.006, -0.08)))
-        );
-        dKey = min(dKey, sdSeg2D(uv, vec2(-0.006, -0.08), vec2(-0.006, 0.045)));
-        dKey = min(dKey, min(
-          sdSeg2D(uv, vec2(-0.048, 0.25), vec2( 0.048, 0.25)),
-          min(sdSeg2D(uv, vec2(0.048, 0.25), vec2(0.048, 0.39)),
-              sdSeg2D(uv, vec2(0.048, 0.39), vec2(-0.048, 0.39)))
-        )) - 0.014;
-        float outerA = 1.0 - smoothstep(-aa, aa, dBand);
-        if (outerA > 0.005) {
-          float edgeA = 1.0 - smoothstep(-aa, aa, abs(dBand) - 0.013);
-          float cutA = (1.0 - smoothstep(-aa, aa, dKey)) * (0.45 + 0.55 * flankVis);
-          vec3 wFill = vec3(0.878, 0.776, 0.596);
-          vec3 wEdge = vec3(0.204, 0.220, 0.243);
-          vec3 bCol = mix(mix(wFill, wEdge, cutA * 0.85), wEdge, edgeA * 0.65);
-          col = mix(col, bCol, outerA * 0.96);
-          accentMask = max(accentMask, outerA * 0.96);
-        }
+    float dPat = evalDuskWaistRelief(q);
+    if (dPat < 0.026) {
+      float aa = max(0.006, aaWorld * 1.35);
+      float fadeY = smoothstep(0.08, 0.15, q.y);
+      float baseShadow = (1.0 - smoothstep(0.001, 0.022, dPat)) * smoothstep(-0.005, 0.003, dPat) * fadeY;
+      col = mix(col, vec3(0.13, 0.15, 0.18), baseShadow * 0.62);
+      float strokeA = (1.0 - smoothstep(-aa, aa, dPat - 0.002)) * fadeY;
+      if (strokeA > 0.005) {
+        float topFlat = 1.0 - smoothstep(-0.015, -0.002, dPat);
+        vec3 ridgeCol = mix(vec3(0.878, 0.776, 0.596), vec3(0.98, 0.91, 0.75), topFlat * 0.34);
+        col = mix(col, ridgeCol, strokeA * 0.98);
+        accentMask = max(accentMask, strokeA * 0.98);
       }
     }
   } else if (uPaopao == 2) {
@@ -1327,22 +1342,155 @@ vec4 evalFgFx(vec2 cp) {
     for (int i = 0; i < 2; i++) {
       float fi = float(i);
       float ph = fract(fxPhase * 0.75 + fi * 0.5);
-      vec2 hc = vec2(((i == 0) ? 0.66 : -0.62) + 0.08 * sin(ph * TAU), 1.14 + ph * 0.46);
       float env = sin(ph * PI) * uFxVals.y;
-      if (uPaopao == 0 || uPaopao == 3) {
-        float hs = mix(0.085, 0.145, sin(ph * PI));
-        vec2 sp = abs(cp - hc);
-        float dStar = min((sp.x + sp.y - hs) * 0.707, min(max(sp.x - hs * 0.26, sp.y - hs), max(sp.y - hs * 0.26, sp.x - hs)));
-        float dCore = length(sp) - hs * 0.34;
-        float outA = (1.0 - smoothstep(-aa, aa, dStar - 0.026)) * env;
+      if (env <= 0.01) continue;
+      if (uPaopao == 0) {
+        vec2 hc = vec2(((i == 0) ? 0.84 : -0.78) + 0.05 * sin(ph * TAU), 1.26 + ph * 0.40);
+        float hs = mix(0.160, 0.265, sin(ph * PI));
+        vec2 dp = cp - hc;
+        if (abs(dp.x) > hs * 1.35 + 0.05 || abs(dp.y) > hs * 1.35 + 0.05) continue;
+        float dir = (i == 0) ? -1.0 : 1.0;
+        float ang = ((i == 0) ? -1.0 : 1.0) * (0.04 + 0.08 * sin(ph * TAU * 1.5));
+        float ca = cos(ang), sa = sin(ang);
+        vec2 p = vec2((dp.x * ca + dp.y * sa) * dir, -dp.x * sa + dp.y * ca) / max(hs, 0.01);
+
+        float dDome = (length(vec2((p.x - 0.17) / 0.56, (p.y - 0.34) / 0.43)) - 1.0) * 0.43;
+        float dSnout = sdTaperedSeg2D(p, vec2(0.24, 0.28), vec2(0.58, 0.02), 0.34, 0.20);
+        float dHead = smin(dDome, dSnout, 0.13);
+        float dTorso = sdTaperedSeg2D(p, vec2(0.05, 0.22), vec2(0.01, -0.34), 0.39, 0.36);
+        float dBack = sdTaperedSeg2D(p, vec2(-0.06, 0.18), vec2(-0.38, -0.40), 0.34, 0.20);
+        float dTail = sdTaperedSeg2D(p, vec2(-0.34, -0.36), vec2(-0.76, -0.52), 0.18, 0.045);
+        float dBody = smin(smin(smin(dHead, dTorso, 0.12), dBack, 0.14), dTail, 0.10);
+
+        float dLegF1 = sdTaperedSeg2D(p, vec2( 0.30, -0.34), vec2( 0.26, -0.75), 0.100, 0.084);
+        float dLegF2 = sdTaperedSeg2D(p, vec2(-0.07, -0.28), vec2(-0.07, -0.77), 0.118, 0.095);
+        float dLegB1 = sdTaperedSeg2D(p, vec2(-0.35, -0.34), vec2(-0.35, -0.73), 0.108, 0.088);
+        float dLegB2 = sdTaperedSeg2D(p, vec2(-0.54, -0.38), vec2(-0.55, -0.66), 0.090, 0.074);
+        float dLegs = min(min(dLegF1, dLegF2), min(dLegB1, dLegB2));
+        float dSil = smin(dBody, dLegs, 0.042);
+        float dAll = dSil * hs;
+        float outA = (1.0 - smoothstep(-aa, aa, dAll - 0.028)) * env;
         if (outA > 0.01) {
           float invO = 1.0 / max(outA, 1e-4);
-          vec3 c = mix(uStickerCol, uOutlineCol, (1.0 - smoothstep(-aa, aa, dStar - 0.012)) * env * invO);
-          c = mix(c, (uPaopao == 3) ? vec3(0.522, 0.863, 0.957) : uAccentLit, (1.0 - smoothstep(-aa, aa, dStar)) * env * invO);
-          c = mix(c, (uPaopao == 3) ? vec3(1.000, 0.957, 0.549) : vec3(0.973, 0.847, 0.416), (1.0 - smoothstep(-aa, aa, dCore)) * env * invO);
+          float aaN = aa / max(hs, 0.01);
+          vec3 c = mix(uStickerCol, uOutlineCol, (1.0 - smoothstep(-aa, aa, dAll - 0.013)) * env * invO);
+
+          float bodyA = (1.0 - smoothstep(-aaN, aaN, dSil)) * env;
+          if (bodyA > 0.005) {
+            vec3 bCol = mix(vec3(0.07, 0.10, 0.13), vec3(0.22, 0.26, 0.31), smoothstep(-0.35, 0.65, p.y));
+            float gloss = (1.0 - smoothstep(0.0, 0.24, length(vec2((p.x - 0.34) / 1.15, (p.y - 0.54) / 0.65)))) * 0.48;
+            bCol = mix(bCol, vec3(0.46, 0.52, 0.58), gloss);
+
+            float backLegA = (1.0 - smoothstep(-aaN, aaN, dLegB2)) * smoothstep(-0.40, -0.54, p.y);
+            bCol = mix(bCol, vec3(0.24, 0.30, 0.36), backLegA * 0.65);
+
+            float spineZone = smoothstep(-0.56, -0.25, p.y) * (1.0 - smoothstep(0.06, 0.32, p.x + (p.y - 0.15) * 0.68));
+            float spineBlue = smoothstep(-0.22, -0.06, dSil) * (1.0 - smoothstep(-0.04, 0.02, dSil)) * spineZone;
+            float spineRed = smoothstep(-0.11, -0.01, dSil) * spineZone;
+            bCol = mix(bCol, vec3(0.24, 0.72, 0.90), spineBlue * 0.92);
+            bCol = mix(bCol, vec3(0.86, 0.39, 0.33), spineRed * 0.85);
+
+            float jawCurve = 0.02 - 0.26 * (p.x - 0.26) * (p.x - 0.26) - 0.22 * max(0.0, 0.14 - p.x);
+            float inChest = (1.0 - smoothstep(-aaN * 1.2, aaN * 1.2, p.y - jawCurve))
+              * smoothstep(-0.02 - aaN, 0.08 + aaN, p.x)
+              * smoothstep(-0.60, -0.44, p.y);
+            if (inChest > 0.005) {
+              float jawShad = smoothstep(-0.22, 0.01, p.y);
+              vec3 chCol = mix(vec3(0.95, 0.96, 0.97), vec3(0.64, 0.70, 0.75), jawShad * 0.72);
+              float dSt1 = sdTaperedSeg2D(p, vec2(0.13, -0.28), vec2(0.34, -0.27), 0.018, 0.040);
+              float dSt2 = sdTaperedSeg2D(p, vec2(0.14, -0.40), vec2(0.32, -0.39), 0.016, 0.036);
+              float dSt3 = sdTaperedSeg2D(p, vec2(0.16, -0.51), vec2(0.26, -0.50), 0.014, 0.022);
+              float dStripes = min(dSt1, min(dSt2, dSt3));
+              chCol = mix(chCol, vec3(0.26, 0.68, 0.88), (1.0 - smoothstep(-aaN, aaN, dStripes)) * 0.95);
+              bCol = mix(bCol, chCol, inChest);
+            }
+
+            float frontFarLegMask = (1.0 - smoothstep(-aaN, aaN, dLegF1)) * (1.0 - smoothstep(-0.36, -0.24, p.y));
+            bCol = mix(bCol, vec3(0.09, 0.12, 0.16), frontFarLegMask);
+
+            float dDrip1 = sdTaperedSeg2D(p, vec2(0.12, 0.01), vec2(0.12, -0.28), 0.042, 0.017);
+            float dDrip2 = sdTaperedSeg2D(p, vec2(0.31, -0.01), vec2(0.31, -0.14), 0.030, 0.014);
+            float dDrip3 = sdTaperedSeg2D(p, vec2(0.04, -0.01), vec2(0.04, -0.10), 0.022, 0.012);
+            float dDrool = min(dDrip1, min(dDrip2, dDrip3));
+            float belowJaw = 1.0 - smoothstep(-aaN, aaN, p.y - (jawCurve + 0.02));
+            bCol = mix(bCol, vec3(0.54, 0.64, 0.72), (1.0 - smoothstep(-aaN, aaN, dDrool - 0.022)) * belowJaw * 0.65);
+            bCol = mix(bCol, vec3(0.92, 0.97, 1.00), (1.0 - smoothstep(-aaN, aaN, dDrool)) * belowJaw * 0.92);
+
+            float dJawLine = abs(p.y - jawCurve) - 0.022;
+            float jawLineA = (1.0 - smoothstep(-aaN, aaN, dJawLine)) * smoothstep(-0.02, 0.07, p.x) * (1.0 - smoothstep(0.48, 0.58, p.x));
+            bCol = mix(bCol, vec3(0.06, 0.08, 0.10), jawLineA * 0.85);
+
+            float dEye0 = length(p - vec2(0.18, 0.37)) - 0.105;
+            float dEye1 = length(p - vec2(0.37, 0.31)) - 0.048;
+            float dEye2 = length(p - vec2(0.01, 0.41)) - 0.032;
+            float dEyes = min(dEye0, min(dEye1, dEye2));
+            bCol = mix(bCol, vec3(0.94, 0.56, 0.24), (1.0 - smoothstep(-0.02, 0.075, dEyes)) * 0.78);
+            bCol = mix(bCol, vec3(0.98, 0.99, 1.00), 1.0 - smoothstep(-aaN, aaN, dEyes));
+
+            float dWisp = smin(
+              sdTaperedSeg2D(p, vec2(-0.16, -0.52), vec2(-0.34, -0.44), 0.085, 0.068),
+              sdTaperedSeg2D(p, vec2(-0.32, -0.44), vec2(-0.46, -0.28), 0.062, 0.022),
+              0.05
+            );
+            bCol = mix(bCol, vec3(0.54, 0.60, 0.64), (1.0 - smoothstep(-aaN, aaN, dWisp - 0.020)) * 0.62);
+            bCol = mix(bCol, vec3(0.90, 0.93, 0.95), (1.0 - smoothstep(-aaN, aaN, dWisp)) * 0.92);
+
+            c = mix(c, bCol, bodyA * invO);
+          }
+          return vec4(c, outA);
+        }
+      } else if (uPaopao == 3) {
+        vec2 hc = vec2(((i == 0) ? 0.76 : -0.72) + 0.06 * sin(ph * TAU), 1.22 + ph * 0.42);
+        float hs = mix(0.125, 0.208, sin(ph * PI));
+        vec2 dp = cp - hc;
+        if (abs(dp.x) > hs * 1.25 + 0.05 || abs(dp.y) > hs * 1.25 + 0.05) continue;
+        float rot = ((i == 0) ? 1.0 : -1.0) * (ph * 1.15) + fi * 0.62;
+        float ca = cos(rot), sa = sin(rot);
+        vec2 p = vec2(dp.x * ca + dp.y * sa, -dp.x * sa + dp.y * ca) / max(hs, 0.01);
+
+        float dMin = 1e5, dSec = 1e5;
+        float dFil = 1e5, dDot = 1e5;
+        for (int k = 0; k < 5; k++) {
+          float fk = float(k);
+          float ap = fk * (TAU / 5.0) + 0.5 * PI;
+          float dPet = length(p - vec2(cos(ap), sin(ap)) * 0.50) - 0.47;
+          if (dPet < dMin) { dSec = dMin; dMin = dPet; }
+          else if (dPet < dSec) { dSec = dPet; }
+
+          float as = (fk + 0.5) * (TAU / 5.0) + 0.5 * PI;
+          vec2 sv = vec2(cos(as), sin(as));
+          dFil = min(dFil, sdSeg2D(p, sv * 0.12, sv * 0.37) - 0.024);
+          dDot = min(dDot, length(p - sv * 0.41) - 0.072);
+        }
+        float dFlower = dMin * hs;
+        float outA = (1.0 - smoothstep(-aa, aa, dFlower - 0.028)) * env;
+        if (outA > 0.01) {
+          float invO = 1.0 / max(outA, 1e-4);
+          float aaN = aa / max(hs, 0.01);
+          vec3 c = mix(uStickerCol, uOutlineCol, (1.0 - smoothstep(-aa, aa, dFlower - 0.013)) * env * invO);
+
+          float flA = (1.0 - smoothstep(-aa, aa, dFlower)) * env;
+          if (flA > 0.005) {
+            float r = length(p);
+            vec3 fCol = mix(vec3(0.82, 0.17, 0.30), vec3(0.95, 0.42, 0.55), smoothstep(0.18, 0.62, r));
+            fCol = mix(fCol, vec3(1.00, 0.74, 0.80), smoothstep(0.62, 0.96, r));
+
+            float seam = dSec - dMin;
+            float creaseA = (1.0 - smoothstep(0.0, 0.11, seam)) * smoothstep(0.16, 0.34, r) * (1.0 - smoothstep(0.64, 0.84, r));
+            fCol = mix(fCol, vec3(0.64, 0.11, 0.23), creaseA * 0.52);
+
+            fCol = mix(fCol, vec3(0.66, 0.11, 0.22), (1.0 - smoothstep(-aaN, aaN, r - 0.23)) * 0.55);
+            fCol = mix(fCol, vec3(0.99, 0.86, 0.46), (1.0 - smoothstep(-aaN, aaN, dFil)) * 0.92);
+            fCol = mix(fCol, vec3(0.94, 0.66, 0.15), 1.0 - smoothstep(-aaN, aaN, r - 0.155));
+            fCol = mix(fCol, vec3(0.76, 0.46, 0.08), (1.0 - smoothstep(-aaN, aaN, dDot - 0.024)) * 0.75);
+            fCol = mix(fCol, vec3(1.00, 0.95, 0.56), 1.0 - smoothstep(-aaN, aaN, dDot));
+
+            c = mix(c, fCol, flA * invO);
+          }
           return vec4(c, outA);
         }
       } else if (uPaopao == 2) {
+        vec2 hc = vec2(((i == 0) ? 0.66 : -0.62) + 0.08 * sin(ph * TAU), 1.14 + ph * 0.46);
         float hs = mix(0.078, 0.132, sin(ph * PI));
         vec2 p = (cp - hc) / max(hs, 0.01);
         float dFlame = smin(length(vec2(p.x, p.y + 0.15)) - 0.72, sdTriangle2D(p, vec2(-0.62, 0.05), vec2(0.62, 0.05), vec2(0.06, 1.18)), 0.25) * hs;
@@ -1356,6 +1504,7 @@ vec4 evalFgFx(vec2 cp) {
           return vec4(c, outA);
         }
       } else {
+        vec2 hc = vec2(((i == 0) ? 0.66 : -0.62) + 0.08 * sin(ph * TAU), 1.14 + ph * 0.46);
         float hs = mix(0.06, 0.11, sin(ph * PI));
         vec2 p = vec2(abs(cp.x - hc.x), cp.y - hc.y) / max(hs, 0.01);
         float dHeart;
