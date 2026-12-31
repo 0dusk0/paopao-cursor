@@ -69,7 +69,7 @@
 
 * **Node.js 18+**（运行本地 Web 预览、预览图与 GIF 离线导出）
 * **Rust & Cargo（stable）**（编译 Tauri v2 原生桌面应用）
-* **ffmpeg**（可选，仅在使用 `npm run preview-gif` 导出动态九宫格 GIF 时需要）
+* **ffmpeg**（可选，仅在使用 `npm run preview-gif` 导出动态 GIF 时需要）
 * **Linux 系统构建依赖（Ubuntu / Debian）**：
 
 ```bash
@@ -112,7 +112,7 @@ npx -y @tauri-apps/cli@2 build
 npx -y @tauri-apps/cli@2 dev --no-default-features
 ```
 
-### 4. 离线导出动态九宫格 GIF 与 12 宫格静态预览图
+### 4. 离线导出动态 GIF 与 12 宫格静态预览图
 
 ```bash
 npm run preview-gif
