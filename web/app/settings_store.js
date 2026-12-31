@@ -1,0 +1,155 @@
+import { PAOPAO_LIST } from '../engine/paopao_catalog.js';
+
+const STORAGE_KEY = 'paopao-cursor:v1';
+const SENDER_ID = Math.random().toString(36).slice(2);
+const ALL_ACTIONS = ['click', 'drag', 'scroll', 'shake', 'purr', 'rest', 'stretch', 'busy'];
+const HEX_RE = /^#[0-9a-f]{6}$/i;
+
+export const ACTION_META = [
+  { id: 'click',   label: '点击扑跳' },
+  { id: 'drag',    label: '拖拽前推' },
+  { id: 'scroll',  label: '滚轮翻滚' },
+  { id: 'stretch', label: '中键拉长豆' },
+  { id: 'purr',    label: '轻抚开心' },
+  { id: 'shake',   label: '晃动眩晕' },
+  { id: 'rest',    label: '自动休眠' },
+  { id: 'busy',    label: '忙碌转轮' },
+];
+
+function validHex(v) {
+  return typeof v === 'string' && HEX_RE.test(v) ? v.toLowerCase() : null;
+}
+
+export function normalizeSettings(raw = {}) {
+  const paopao = PAOPAO_LIST.includes(raw.paopao) ? raw.paopao : 'dusk';
+  const customColors = {};
+  for (const id of PAOPAO_LIST) {
+    const c = raw.customColors?.[id] || {};
+    customColors[id] = {
+      coat: validHex(c.coat),
+      accent: validHex(c.accent),
+      eye: validHex(c.eye),
+    };
+  }
+  return {
+    paopao,
+    enabled: raw.enabled !== false,
+    sizePct: Math.min(250, Math.max(40, Math.round(Number(raw.sizePct) || 100))),
+    outlineScale: Number.isFinite(Number(raw.outlineScale)) ? Math.min(2.0, Math.max(0, Number(raw.outlineScale))) : 1.0,
+    lit: raw.lit !== false,
+    stickerBorder: raw.stickerBorder !== false,
+    behaviorMode: ['follow', 'roam', 'stationary'].includes(raw.behaviorMode) ? raw.behaviorMode : 'follow',
+    followDistPx: Math.min(340, Math.max(36, Math.round(Number(raw.followDistPx) || 56))),
+    speedMode: raw.speedMode === 'normal' ? 'normal' : 'turbo',
+    fpsCap: [30, 60, 120].includes(Number(raw.fpsCap)) ? Number(raw.fpsCap) : 60,
+    normalOpacityPct: Math.min(100, Math.max(15, Math.round(Number(raw.normalOpacityPct) || 100))),
+    textOpacityPct: Math.min(100, Math.max(15, Math.round(Number(raw.textOpacityPct) || 40))),
+    hideInFullscreen: raw.hideInFullscreen !== false,
+    mark: ['own', 'paw', 'dot'].includes(raw.mark) ? raw.mark : 'own',
+    markInk: {
+      paw: validHex(raw.markInk?.paw),
+      dot: validHex(raw.markInk?.dot),
+    },
+    markSize: Number.isFinite(Number(raw.markSize)) ? Math.min(1.5, Math.max(0.7, Number(raw.markSize))) : 1.0,
+    sound: raw.sound === true,
+    volume: Number.isFinite(Number(raw.volume)) ? Math.min(1, Math.max(0, Number(raw.volume))) : 0.75,
+    hotkey: typeof raw.hotkey === 'string' ? raw.hotkey : 'Alt+Shift+D',
+    off: Array.isArray(raw.off) ? ALL_ACTIONS.filter((a) => raw.off.includes(a)) : [],
+    customColors,
+    stationaryPos: raw.stationaryPos && Number.isFinite(raw.stationaryPos.x) && Number.isFinite(raw.stationaryPos.y)
+      ? { x: raw.stationaryPos.x, y: raw.stationaryPos.y }
+      : null,
+  };
+}
+
+export function createSettingsStore() {
+  let state;
+  try {
+    state = normalizeSettings(JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'));
+  } catch {
+    state = normalizeSettings({});
+  }
+
+  const listeners = new Set();
+  const notify = () => {
+    for (const fn of listeners) fn(state);
+  };
+
+  const tauri = typeof window !== 'undefined' ? window.__TAURI__ : null;
+  let bc = null;
+  if (typeof BroadcastChannel !== 'undefined') {
+    bc = new BroadcastChannel(STORAGE_KEY);
+    bc.onmessage = (ev) => {
+      if (ev.data && ev.data.from !== SENDER_ID) {
+        state = normalizeSettings(ev.data.now);
+        notify();
+      }
+    };
+  }
+
+  if (tauri?.event?.listen) {
+    tauri.event.listen('settings', ({ payload }) => {
+      if (payload && payload.from !== SENDER_ID) {
+        state = normalizeSettings(payload.now);
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+        notify();
+      }
+    }).catch(() => {});
+    tauri.event.listen('tray_patch', ({ payload }) => {
+      if (payload && typeof payload === 'object') {
+        set(payload);
+      }
+    }).catch(() => {});
+  }
+
+  function set(patch) {
+    const merged = {
+      ...state,
+      ...patch,
+      markInk: patch.markInk ? { ...state.markInk, ...patch.markInk } : state.markInk,
+      customColors: patch.customColors ? { ...state.customColors, ...patch.customColors } : state.customColors,
+    };
+    state = normalizeSettings(merged);
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+    if (bc) bc.postMessage({ from: SENDER_ID, now: state });
+    if (tauri?.event?.emit) {
+      tauri.event.emit('settings', { from: SENDER_ID, now: state }).catch(() => {});
+    }
+    notify();
+    return state;
+  }
+
+  function on(fn) {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  }
+
+  return {
+    get now() { return state; },
+    set,
+    on,
+    isTauri: !!tauri?.core?.invoke,
+    invoke(cmd, args) {
+      if (!tauri?.core?.invoke) return Promise.resolve(null);
+      return tauri.core.invoke(cmd, args);
+    },
+    emit(evt, payload) {
+      if (tauri?.event?.emit) return tauri.event.emit(evt, payload);
+      if (bc) bc.postMessage({ from: SENDER_ID, event: evt, payload });
+      return Promise.resolve();
+    },
+    listen(evt, fn) {
+      if (tauri?.event?.listen) {
+        return tauri.event.listen(evt, (e) => fn(e.payload));
+      }
+      if (bc) {
+        const prev = bc.onmessage;
+        bc.onmessage = (ev) => {
+          if (prev) prev(ev);
+          if (ev.data?.event === evt) fn(ev.data.payload);
+        };
+      }
+      return Promise.resolve(() => {});
+    },
+  };
+}

@@ -1,0 +1,711 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>龙泡泡指针 · Paopao Cursor</title>
+  <style>
+    @font-face { font-family: Figtree; font-weight: 500; src: url(./assets/fonts/Figtree-500.woff2) format("woff2"); }
+    @font-face { font-family: Figtree; font-weight: 700; src: url(./assets/fonts/Figtree-700.woff2) format("woff2"); }
+
+    :root {
+      color-scheme: light;
+      --side: 400px;
+      --ground: #eaeaea;
+      --paper: #f6f6f3;
+      --ink: #121417;
+      --text: #4c5056;
+      --line: #d4d4d1;
+      --dim: #dcdcd9;
+      --accent: #148495;
+      --accent-soft: #d9eef1;
+      --amber: #e9b53a;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; min-width: 0; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      display: grid;
+      grid-template-rows: 72px minmax(0, 1fr);
+      overflow: hidden;
+      background: var(--ground);
+      color: var(--ink);
+      font: 500 15px/1.45 Figtree, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    h1, h2, h3, p { margin: 0; font: inherit; }
+    button { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+    canvas { display: block; }
+    :focus-visible { outline: 2.5px solid var(--ink); outline-offset: 2px; }
+
+    header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 22px 0 28px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      margin-right: auto;
+    }
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      background: var(--paper);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+    }
+    .brand-title {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .brand-sub {
+      font-size: 12px;
+      color: var(--text);
+      margin-left: 6px;
+      font-weight: 500;
+    }
+    .pill-btn {
+      height: 42px;
+      padding: 0 16px;
+      border-radius: 21px;
+      background: var(--paper);
+      font-size: 14px;
+      font-weight: 700;
+      transition: background-color 0.15s, box-shadow 0.15s;
+    }
+    .pill-btn:hover { background: var(--dim); }
+    .pill-btn.active { box-shadow: 0 0 0 2.5px var(--accent); background: var(--paper); }
+    .icon-btn {
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      background: var(--paper);
+      transition: background-color 0.15s;
+    }
+    .icon-btn:hover { background: var(--dim); }
+    .icon-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+    #me {
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      background: var(--paper);
+      box-shadow: 0 0 0 2.5px var(--accent);
+      overflow: hidden;
+      padding: 0;
+    }
+    #me canvas { width: 52px; height: 52px; }
+
+    main {
+      display: grid;
+      grid-template-columns: var(--side) minmax(0, 1fr);
+      height: 100%;
+      min-height: 0;
+    }
+    #about {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 10px 10px 22px 28px;
+      overflow-y: auto;
+      scrollbar-width: thin;
+    }
+    h2 {
+      font-size: 34px;
+      line-height: 1.1;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+    }
+    .card {
+      padding: 14px 16px;
+      border-radius: 20px;
+      background: var(--paper);
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .row-col {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .row b { font-size: 15px; font-weight: 700; }
+    .row small { font-size: 12.5px; color: var(--text); }
+
+    .switch {
+      appearance: none;
+      position: relative;
+      flex: none;
+      width: 50px;
+      height: 30px;
+      margin: 0;
+      border-radius: 15px;
+      background: #c7c7c4;
+      cursor: pointer;
+      transition: background-color 0.15s;
+    }
+    .switch::before {
+      content: "";
+      position: absolute;
+      left: 3px;
+      top: 3px;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      border: 4px solid var(--paper);
+      background: var(--ink);
+      transition: transform 0.18s;
+    }
+    .switch:checked { background: var(--accent); }
+    .switch:checked::before { transform: translateX(20px); }
+
+    .seg {
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: 1fr;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 18px;
+      background: var(--ground);
+    }
+    .seg button {
+      height: 34px;
+      border-radius: 14px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      transition: background-color 0.15s, color 0.15s;
+    }
+    .seg button:hover { background: var(--dim); }
+    .seg button.active {
+      background: var(--paper);
+      color: var(--ink);
+      font-weight: 700;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.10);
+    }
+
+    .paopao-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+    }
+    .paopao-card {
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px 6px 6px;
+      border-radius: 16px;
+      background: var(--ground);
+      text-align: left;
+      transition: background-color 0.15s, box-shadow 0.15s, transform 0.12s;
+    }
+    .paopao-card:hover { background: var(--dim); }
+    .paopao-card.active {
+      background: var(--paper);
+      box-shadow: 0 0 0 2.5px var(--accent);
+    }
+    .paopao-card canvas { width: 56px; height: 56px; flex: none; pointer-events: none; }
+    .paopao-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+    .paopao-card b { font-size: 13.5px; line-height: 1.25; }
+    .paopao-card small { font-size: 11px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .status-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text);
+    }
+    .badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--paper);
+      font-weight: 600;
+    }
+    .badge.ok { background: #dcf3ea; color: #0f5c43; }
+    .badge.warn { background: #fbeef0; color: #8c2320; }
+
+    .action-link {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 36px;
+      padding: 0 14px;
+      border-radius: 18px;
+      background: var(--ink);
+      color: var(--paper);
+      font-size: 13px;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .action-link:hover { opacity: 0.9; }
+    .action-link.secondary {
+      background: var(--ground);
+      color: var(--ink);
+    }
+
+    #stage {
+      display: grid;
+      grid-template-rows: minmax(0, 1fr) auto;
+      padding: 0 24px 22px 14px;
+      min-height: 0;
+    }
+    .stage-wrap {
+      position: relative;
+      border-radius: 26px;
+      background:
+        radial-gradient(circle at 50% 62%, rgba(255, 255, 255, 0.72), rgba(234, 234, 234, 0) 64%),
+        var(--paper);
+      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.05);
+      overflow: hidden;
+      cursor: crosshair;
+    }
+    #big {
+      width: 100%;
+      height: 100%;
+    }
+    .stage-state {
+      position: absolute;
+      right: 16px;
+      top: 14px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(20, 132, 149, 0.12);
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 700;
+      pointer-events: none;
+    }
+    #moves {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 8px;
+      padding-top: 12px;
+    }
+    .move-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      padding: 6px 4px 10px;
+      border-radius: 16px;
+      background: var(--paper);
+      transition: background-color 0.15s, box-shadow 0.15s;
+    }
+    .move-btn:hover { background: var(--dim); }
+    .move-btn.on { box-shadow: 0 0 0 2.5px var(--accent); background: var(--paper); }
+    .move-btn canvas { width: 80px; height: 70px; pointer-events: none; }
+    .move-btn b { font-size: 13px; font-weight: 700; }
+
+    .drawer {
+      position: fixed;
+      inset: 76px 16px 16px auto;
+      width: 390px;
+      max-width: calc(100vw - 32px);
+      border-radius: 26px;
+      background: var(--paper);
+      box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.07), 0 16px 40px rgba(0, 0, 0, 0.18);
+      display: none;
+      grid-template-rows: auto minmax(0, 1fr);
+      z-index: 40;
+      overflow: hidden;
+    }
+    .drawer.open { display: grid; }
+    .drawer.wide { width: min(860px, calc(100vw - 32px)); }
+    .drawer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 18px 12px 22px;
+      border-bottom: 1px solid var(--line);
+    }
+    .drawer-head h3 { font-size: 18px; font-weight: 700; }
+    .drawer-body {
+      padding: 16px 20px 28px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      scrollbar-width: thin;
+    }
+
+    .group-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+      margin-bottom: 6px;
+    }
+    .box {
+      padding: 8px 14px;
+      border-radius: 18px;
+      background: var(--ground);
+      display: flex;
+      flex-direction: column;
+    }
+    .box-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 0;
+    }
+    .box-row + .box-row { border-top: 1px solid var(--line); }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    input[type="color"] {
+      width: 34px;
+      height: 34px;
+      border: 0;
+      border-radius: 50%;
+      background: none;
+      padding: 0;
+      cursor: pointer;
+    }
+
+    .chip-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .chip {
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 16px;
+      background: var(--ground);
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .chip:hover { background: var(--dim); }
+    .chip.active { background: var(--accent); color: #fff; }
+    .dir-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 36px);
+      gap: 6px;
+    }
+    .dir-grid button {
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
+      background: var(--ground);
+      font-weight: 700;
+    }
+    .dir-grid button.active { background: var(--accent); color: #fff; }
+
+    #sheet-canvas {
+      width: 100%;
+      height: auto;
+      border-radius: 16px;
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
+    }
+
+    .swatches {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .swatch {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      border: 2px solid rgba(0, 0, 0, 0.16);
+    }
+    .swatch.active {
+      box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--accent);
+    }
+
+    @media (max-width: 960px) {
+      :root { --side: 320px; }
+      #moves { grid-template-columns: repeat(3, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-icon"><canvas id="brand-canvas" width="76" height="76" style="width:38px;height:38px"></canvas></div>
+      <h1 class="brand-title">龙泡泡指针 <span class="brand-sub">Paopao Cursor</span></h1>
+    </div>
+    <button type="button" class="pill-btn" id="btn-sheet">12 宫格预览</button>
+    <button type="button" class="pill-btn" id="btn-viewer">全部动作</button>
+    <button type="button" class="icon-btn" id="btn-prefs" title="设置" aria-label="设置">
+      <svg viewBox="0 0 24 24"><path d="M10.3 2.5h3.4l.5 2.7 1.9.8 2.3-1.6 2.4 2.4L19.2 9l.8 1.9 2.7.5v3.4l-2.7.5-.8 1.9 1.6 2.3-2.4 2.4-2.3-1.6-1.9.8-.5 2.7h-3.4l-.5-2.7-1.9-.8-2.3 1.6-2.4-2.4L4.8 17.2l-.8-1.9-2.7-.5v-3.4l2.7-.5.8-1.9L3.2 6.8l2.4-2.4L7.9 6l1.9-.8z" transform="translate(0 -1.1)"/><circle cx="12" cy="12" r="3.3"/></svg>
+    </button>
+    <button type="button" id="me" title="外观定制" aria-label="外观定制"><canvas width="104" height="104"></canvas></button>
+  </header>
+
+  <main>
+    <section id="about">
+      <div>
+        <h2 id="hero-title">夕泡泡 · Dusk</h2>
+      </div>
+
+      <div class="card row">
+        <div class="row-col">
+          <b id="power-label">已启用</b>
+        </div>
+        <input type="checkbox" class="switch" id="power-toggle">
+      </div>
+
+      <div class="card" style="display:flex;flex-direction:column;gap:10px">
+        <div class="group-title" style="margin:0">选择角色</div>
+        <div class="paopao-grid" id="quick-paopaos"></div>
+      </div>
+
+      <div class="card" style="display:flex;flex-direction:column;gap:10px">
+        <div class="group-title" style="margin:0">活动模式</div>
+        <div class="seg" id="mode-seg">
+          <button type="button" data-mode="follow">跟随鼠标</button>
+          <button type="button" data-mode="roam">自由散步</button>
+          <button type="button" data-mode="stationary">原地停驻</button>
+        </div>
+        <div id="dock-row" style="display:none;gap:6px;flex-wrap:wrap">
+          <button type="button" class="chip" data-dock="tl">停靠左上</button>
+          <button type="button" class="chip" data-dock="tr">停靠右上</button>
+          <button type="button" class="chip" data-dock="bl">停靠左下</button>
+          <button type="button" class="chip" data-dock="br">停靠右下</button>
+        </div>
+      </div>
+
+      <div class="card" id="bridge-card" style="display:flex;flex-direction:column;gap:8px">
+        <div class="row">
+          <div class="row-col">
+            <b>运行状态</b>
+          </div>
+        </div>
+        <div class="status-strip" id="status-strip"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px" id="bridge-actions"></div>
+      </div>
+    </section>
+
+    <section id="stage">
+      <div class="stage-wrap" id="stage-wrap">
+        <canvas id="big"></canvas>
+        <div class="stage-state" id="stage-state">待机</div>
+      </div>
+      <div id="moves"></div>
+    </section>
+  </main>
+
+  <aside class="drawer" id="drawer-appear">
+    <div class="drawer-head">
+      <h3>外观定制</h3>
+      <button type="button" class="icon-btn close-drawer" aria-label="关闭">✕</button>
+    </div>
+    <div class="drawer-body">
+      <div>
+        <div class="group-title">渲染</div>
+        <div class="box">
+          <label class="box-row">
+            <div class="row-col"><b>3D 柔和光影</b></div>
+            <input type="checkbox" class="switch" id="opt-lit">
+          </label>
+          <label class="box-row">
+            <div class="row-col"><b>暖白贴纸描边</b></div>
+            <input type="checkbox" class="switch" id="opt-sticker">
+          </label>
+        </div>
+      </div>
+
+      <div>
+        <div class="group-title">尺寸与描边</div>
+        <div class="box" style="gap:10px;padding:14px">
+          <div class="row"><b>显示尺寸</b><span id="lbl-size">100%</span></div>
+          <input type="range" id="opt-size" min="40" max="250" step="5">
+          <div class="row"><b>轮廓描边粗细</b><span id="lbl-outline">1.0×</span></div>
+          <input type="range" id="opt-outline" min="0" max="1.8" step="0.1">
+        </div>
+      </div>
+
+      <div>
+        <div class="row" style="margin-bottom:6px">
+          <div class="group-title" style="margin:0">自由染色</div>
+          <button type="button" class="chip" id="btn-reset-dye">恢复原色</button>
+        </div>
+        <div class="box">
+          <label class="box-row">
+            <div class="row-col"><b>身体毛色</b></div>
+            <input type="color" id="dye-coat">
+          </label>
+          <label class="box-row">
+            <div class="row-col"><b>角 / 刺 / 尾配色</b></div>
+            <input type="color" id="dye-accent">
+          </label>
+          <label class="box-row">
+            <div class="row-col"><b>瞳色</b></div>
+            <input type="color" id="dye-eye">
+          </label>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <aside class="drawer" id="drawer-prefs">
+    <div class="drawer-head">
+      <h3>偏好设置</h3>
+      <button type="button" class="icon-btn close-drawer" aria-label="关闭">✕</button>
+    </div>
+    <div class="drawer-body">
+      <div class="seg" id="prefs-tabs">
+        <button type="button" data-tab="0" class="active">行为与透明</button>
+        <button type="button" data-tab="1">指针热点</button>
+        <button type="button" data-tab="2">互动开关</button>
+        <button type="button" data-tab="3">声音与系统</button>
+      </div>
+
+      <div class="prefs-tab" data-tab="0" style="display:flex;flex-direction:column;gap:14px">
+        <div class="box" style="padding:14px;gap:10px">
+          <div class="row"><b>与鼠标距离</b><span id="lbl-dist">56px</span></div>
+          <input type="range" id="opt-dist" min="36" max="340" step="4">
+          <div class="row"><b>常态透明度</b><span id="lbl-op">100%</span></div>
+          <input type="range" id="opt-op" min="15" max="100" step="5">
+          <div class="row"><b>输入文字时透明度</b><span id="lbl-textop">40%</span></div>
+          <input type="range" id="opt-textop" min="15" max="100" step="5">
+        </div>
+        <div class="box">
+          <div class="box-row">
+            <div class="row-col"><b>追逐速度</b></div>
+            <div class="seg" style="width:140px" id="speed-seg">
+              <button type="button" data-speed="turbo">涡轮</button>
+              <button type="button" data-speed="normal">原速</button>
+            </div>
+          </div>
+          <div class="box-row">
+            <div class="row-col"><b>刷新率上限</b></div>
+            <div class="seg" style="width:168px" id="fps-seg">
+              <button type="button" data-fps="30">30</button>
+              <button type="button" data-fps="60">60</button>
+              <button type="button" data-fps="120">120</button>
+            </div>
+          </div>
+          <label class="box-row">
+            <div class="row-col"><b>全屏自动隐藏</b></div>
+            <input type="checkbox" class="switch" id="opt-fullscreen">
+          </label>
+        </div>
+      </div>
+
+      <div class="prefs-tab" data-tab="1" style="display:none;flex-direction:column;gap:14px">
+        <div class="seg" id="mark-seg">
+          <button type="button" data-mark="own">系统指针</button>
+          <button type="button" data-mark="paw">龙爪印</button>
+          <button type="button" data-mark="dot">圆点</button>
+        </div>
+        <div class="box" style="padding:14px;gap:10px" id="mark-look-box">
+          <div class="row"><b>热点颜色</b><button type="button" class="chip" id="mark-match">跟随角色</button></div>
+          <div class="swatches" id="mark-swatches"></div>
+          <div class="row" style="margin-top:6px"><b>热点大小</b><span id="lbl-marksize">1.0×</span></div>
+          <input type="range" id="opt-marksize" min="0.7" max="1.5" step="0.1">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px">
+            <canvas id="mark-prev-light" width="160" height="64" style="width:100%;height:54px;border-radius:12px;background:#fff;border:1px solid #d4d4d1"></canvas>
+            <canvas id="mark-prev-dark" width="160" height="64" style="width:100%;height:54px;border-radius:12px;background:#1e1e20"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="prefs-tab" data-tab="2" style="display:none;flex-direction:column;gap:10px">
+        <div class="row" style="justify-content:flex-end">
+          <button type="button" class="chip" id="btn-actions-all">全部开启</button>
+        </div>
+        <div class="box" id="actions-list"></div>
+      </div>
+
+      <div class="prefs-tab" data-tab="3" style="display:none;flex-direction:column;gap:14px">
+        <div class="box">
+          <label class="box-row">
+            <div class="row-col"><b>互动音效</b></div>
+            <input type="checkbox" class="switch" id="opt-sound">
+          </label>
+          <div class="box-row" style="flex-direction:column;align-items:stretch;gap:8px">
+            <div class="row"><b>音量</b><span id="lbl-vol">75%</span></div>
+            <input type="range" id="opt-vol" min="0" max="100" step="5">
+            <button type="button" class="chip" id="btn-test-sound" style="align-self:flex-start">试听声音</button>
+          </div>
+        </div>
+        <div class="box">
+          <div class="box-row">
+            <div class="row-col"><b>暂停快捷键</b></div>
+            <span class="badge" id="lbl-hotkey">Alt+Shift+D</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <aside class="drawer" id="drawer-viewer">
+    <div class="drawer-head">
+      <h3>全部动作</h3>
+      <button type="button" class="icon-btn close-drawer" aria-label="关闭">✕</button>
+    </div>
+    <div class="drawer-body">
+      <div class="chip-wrap" id="viewer-clips"></div>
+      <div class="box" style="padding:14px;gap:10px">
+        <div class="row">
+          <div style="display:flex;gap:6px">
+            <button type="button" class="chip" id="v-prev">◀ 上一帧</button>
+            <button type="button" class="chip active" id="v-play">暂停</button>
+            <button type="button" class="chip" id="v-next">下一帧 ▶</button>
+          </div>
+          <span id="v-frame" style="font-variant-numeric:tabular-nums;font-size:13px;color:var(--text)">0 / 32</span>
+        </div>
+        <input type="range" id="v-scrub" min="0" max="31" value="0">
+      </div>
+      <div class="row" style="align-items:flex-start">
+        <div>
+          <div class="group-title">8 方向</div>
+          <div class="dir-grid" id="v-dirs"></div>
+        </div>
+        <div style="flex:1;margin-left:18px">
+          <div class="group-title">倍速</div>
+          <div class="chip-wrap" id="v-speeds">
+            <button type="button" class="chip" data-spd="0.25">0.25×</button>
+            <button type="button" class="chip" data-spd="0.5">0.5×</button>
+            <button type="button" class="chip active" data-spd="1">1×</button>
+            <button type="button" class="chip" data-spd="1.5">1.5×</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <aside class="drawer wide" id="drawer-sheet">
+    <div class="drawer-head">
+      <h3>12 宫格预览</h3>
+      <div style="display:flex;gap:8px;align-items:center">
+        <div class="seg" style="width:316px" id="sheet-paopao-seg">
+          <button type="button" data-spaopao="dusk">夕泡泡</button>
+          <button type="button" data-spaopao="shu">黍泡泡</button>
+          <button type="button" data-spaopao="nian">年泡泡</button>
+          <button type="button" data-spaopao="si">祀泡泡</button>
+        </div>
+        <button type="button" class="action-link" id="btn-dl-sheet">下载 PNG</button>
+        <button type="button" class="icon-btn close-drawer" aria-label="关闭">✕</button>
+      </div>
+    </div>
+    <div class="drawer-body">
+      <canvas id="sheet-canvas" width="960" height="720"></canvas>
+    </div>
+  </aside>
+
+  <script type="module" src="./app/dashboard_app.js"></script>
+</body>
+</html>

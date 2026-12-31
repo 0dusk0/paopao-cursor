@@ -1,0 +1,14 @@
+{
+  "uuid": "paopao-cursor@local",
+  "name": "Paopao Cursor Bridge",
+  "description": "Paopao Cursor",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50",
+    "51"
+  ]
+}

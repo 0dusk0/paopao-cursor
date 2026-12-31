@@ -1,0 +1,296 @@
+import { PaopaoRig } from '../engine/paopao_rig.js';
+import { PaopaoController } from '../engine/paopao_controller.js';
+import { PaopaoAudioEngine } from '../engine/audio_engine.js';
+import { ClickMark } from '../engine/click_mark.js';
+import { PAOPAO_LIST } from '../engine/paopao_catalog.js';
+import { createSettingsStore } from './settings_store.js';
+
+const store = createSettingsStore();
+const paopaoCanvas = document.getElementById('paopao');
+const markCanvas = document.getElementById('mark');
+const paopaoCtx = paopaoCanvas.getContext('2d');
+const markCtx = markCanvas.getContext('2d');
+
+const isTauri = store.isTauri;
+if (!isTauri) {
+  document.body.classList.add('browser-preview');
+  const btn = document.getElementById('hud-paopao');
+  if (btn) {
+    btn.onclick = () => {
+      const idx = (PAOPAO_LIST.indexOf(store.now.paopao) + 1) % PAOPAO_LIST.length;
+      store.set({ paopao: PAOPAO_LIST[idx] });
+    };
+  }
+}
+
+const audio = new PaopaoAudioEngine('./assets/audio');
+const controller = new PaopaoController(window.innerWidth * 0.5, window.innerHeight * 0.5);
+
+controller.on('state', ({ state, prev }) => {
+  if (store.now.enabled) audio.onStateChange(state, prev);
+});
+controller.on('hit', ({ side }) => {
+  if (store.now.enabled) audio.playPaw(side);
+});
+controller.on('voice', ({ loud }) => {
+  if (store.now.enabled) audio.playVoice(loud);
+});
+
+const input = {
+  cursorX: window.innerWidth * 0.5,
+  cursorY: window.innerHeight * 0.5,
+  leftDown: false,
+  leftClicked: false,
+  rightClicked: false,
+  middleClicked: false,
+  scrollDelta: 0,
+  busy: false,
+  textCursor: false,
+  fullscreen: false,
+  covered: false,
+};
+
+let prevButtons = 0;
+let lastClickMs = -1e9;
+let prevBehaviorMode = store.now.behaviorMode;
+let curOpacity = 1.0;
+let lastFrameMs = performance.now();
+let lastRenderMs = 0;
+let smoothDt = 1 / 60;
+let lastMarkKey = '';
+
+function syncSettingsToRuntime(cfg) {
+  audio.setConfig({ enabled: cfg.sound, volume: cfg.volume, paopao: cfg.paopao });
+  if (cfg.behaviorMode !== prevBehaviorMode) {
+    prevBehaviorMode = cfg.behaviorMode;
+    controller.onBehaviorModeChanged(cfg.behaviorMode, getBounds());
+  }
+  if (cfg.behaviorMode === 'stationary' && cfg.stationaryPos) {
+    controller.setPosition(cfg.stationaryPos.x, cfg.stationaryPos.y);
+  }
+  if (isTauri) {
+    store.invoke('sync_runtime_flags', {
+      enabled: cfg.enabled,
+      keepPointer: cfg.mark === 'own',
+      hotkey: cfg.hotkey,
+      paopao: cfg.paopao,
+      behaviorMode: cfg.behaviorMode,
+    }).catch(() => {});
+  }
+}
+
+function getBounds() {
+  const padX = Math.max(70, 90 * (store.now.sizePct / 100));
+  const padY = Math.max(80, 100 * (store.now.sizePct / 100));
+  return {
+    minX: padX,
+    minY: padY,
+    maxX: Math.max(padX + 10, window.innerWidth - padX),
+    maxY: Math.max(padY + 10, window.innerHeight - padY),
+  };
+}
+
+store.on(syncSettingsToRuntime);
+syncSettingsToRuntime(store.now);
+
+if (isTauri) {
+  store.listen('input', (p) => {
+    if (!p) return;
+    const dpr = p.dpr || window.devicePixelRatio || 1;
+    input.cursorX = p.x / dpr;
+    input.cursorY = p.y / dpr;
+    input.textCursor = !!p.textCursor;
+    input.fullscreen = !!p.fullscreen;
+    input.covered = !!p.covered;
+    input.busy = !!p.busy;
+
+    const btns = p.buttons | 0;
+    const leftDown = (btns & 1) !== 0;
+    const midDown = (btns & 2) !== 0;
+    const rightDown = (btns & 4) !== 0;
+    const prevLeft = (prevButtons & 1) !== 0;
+    const prevMid = (prevButtons & 2) !== 0;
+    const prevRight = (prevButtons & 4) !== 0;
+    input.leftDown = leftDown;
+    if (leftDown && !prevLeft) { input.leftClicked = true; lastClickMs = performance.now(); }
+    if (midDown && !prevMid) { input.middleClicked = true; lastClickMs = performance.now(); }
+    if (rightDown && !prevRight) { input.rightClicked = true; lastClickMs = performance.now(); }
+    prevButtons = btns;
+
+    if (p.wheel) input.scrollDelta += p.wheel;
+  });
+
+  store.listen('demo', (p) => {
+    if (p?.clip) controller.triggerDemo(p.clip, p.duration || 2.6);
+  });
+
+  store.listen('dock', (p) => {
+    const b = getBounds();
+    const map = {
+      br: { x: b.maxX, y: b.maxY },
+      bl: { x: b.minX, y: b.maxY },
+      tr: { x: b.maxX, y: b.minY },
+      tl: { x: b.minX, y: b.minY },
+    };
+    const pos = map[p?.corner] || p?.pos;
+    if (pos) {
+      store.set({ behaviorMode: 'stationary', stationaryPos: pos });
+      controller.setPosition(pos.x, pos.y);
+    }
+  });
+
+  store.listen('hotkey', () => {
+    store.set({ enabled: !store.now.enabled });
+  });
+} else {
+
+  window.addEventListener('pointermove', (e) => {
+    input.cursorX = e.clientX;
+    input.cursorY = e.clientY;
+  });
+  window.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('#hud')) return;
+    if (e.button === 0) { input.leftDown = true; input.leftClicked = true; lastClickMs = performance.now(); }
+    else if (e.button === 1) { e.preventDefault(); input.middleClicked = true; lastClickMs = performance.now(); }
+    else if (e.button === 2) { input.rightClicked = true; lastClickMs = performance.now(); }
+  });
+  window.addEventListener('pointerup', (e) => {
+    if (e.button === 0) input.leftDown = false;
+  });
+  window.addEventListener('contextmenu', (e) => e.preventDefault());
+  window.addEventListener('wheel', (e) => {
+    const dy = e.deltaMode === 1 ? e.deltaY * 32 : e.deltaMode === 2 ? e.deltaY * 180 : e.deltaY;
+    if (Math.abs(dy) >= 2) {
+      input.scrollDelta = Math.max(-2.0, Math.min(2.0, input.scrollDelta + dy / 95));
+    }
+  }, { passive: true });
+}
+
+function drawClickMark(nowMs, cfg, visible) {
+  const showMark = visible && cfg.mark !== 'own';
+  markCanvas.style.opacity = showMark ? '1' : '0';
+  if (!showMark) return;
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const size = Math.round(28 * Math.sqrt(cfg.sizePct / 100) * cfg.markSize);
+  const press = Math.max(0, 1 - (nowMs - lastClickMs) / 130);
+  const pad = Math.ceil(size * 0.9);
+  const cssDim = pad * 2;
+  const pxDim = Math.round(cssDim * dpr);
+  const ink = cfg.markInk?.[cfg.mark] || '';
+  const key = `${cfg.paopao}|${cfg.mark}|${ink}|${pxDim}|${press.toFixed(2)}`;
+
+  if (key !== lastMarkKey) {
+    lastMarkKey = key;
+    markCanvas.width = pxDim;
+    markCanvas.height = pxDim;
+    markCanvas.style.width = `${cssDim}px`;
+    markCanvas.style.height = `${cssDim}px`;
+    markCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    markCtx.clearRect(0, 0, cssDim, cssDim);
+    ClickMark.draw(markCtx, {
+      x: pad,
+      y: pad,
+      size,
+      press,
+      mark: cfg.mark,
+      paopao: cfg.paopao,
+      ink: ink || null,
+    });
+  }
+  markCanvas.style.transform = `translate3d(${Math.round(input.cursorX - pad)}px, ${Math.round(input.cursorY - pad)}px, 0)`;
+}
+
+function tick(nowMs) {
+  requestAnimationFrame(tick);
+  const cfg = store.now;
+  const cap = cfg.fpsCap || 60;
+  if (cap < 115) {
+    const minInterval = 1000 / Math.max(30, cap);
+    if (nowMs - lastRenderMs < minInterval * 0.72) return;
+  }
+
+  const rawDt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
+  smoothDt = smoothDt * 0.70 + rawDt * 0.30;
+  const dt = Math.abs(rawDt - smoothDt) > 0.015 ? rawDt : smoothDt;
+  lastFrameMs = nowMs;
+  lastRenderMs = nowMs;
+
+  const hidden = !cfg.enabled || input.covered || (cfg.hideInFullscreen && input.fullscreen);
+  const normalOp = cfg.normalOpacityPct / 100;
+  const textOp = input.textCursor ? (cfg.textOpacityPct / 100) : 1.0;
+  const targetOp = hidden ? 0.0 : Math.min(normalOp, textOp);
+  curOpacity += (targetOp - curOpacity) * (1 - Math.exp(-dt * 14));
+
+  drawClickMark(nowMs, cfg, !hidden);
+
+  if (curOpacity < 0.01) {
+    paopaoCanvas.style.opacity = '0';
+    audio.syncLoop('');
+
+    input.leftClicked = input.rightClicked = input.middleClicked = false;
+    input.scrollDelta = 0;
+    return;
+  }
+
+  const out = controller.update(dt, input, {
+    paopao: cfg.paopao,
+    behaviorMode: cfg.behaviorMode,
+    followDistPx: cfg.followDistPx,
+    speedMode: cfg.speedMode,
+    offActions: cfg.off,
+    bounds: getBounds(),
+  });
+
+  input.leftClicked = input.rightClicked = input.middleClicked = false;
+  input.scrollDelta = 0;
+
+  audio.syncLoop(out.state);
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cssSize = Math.round(204 * (cfg.sizePct / 100));
+  const pxSize = Math.round(cssSize * dpr);
+
+  if (paopaoCanvas.width !== pxSize || paopaoCanvas.height !== pxSize) {
+    paopaoCanvas.width = pxSize;
+    paopaoCanvas.height = pxSize;
+    paopaoCanvas.style.width = `${cssSize}px`;
+    paopaoCanvas.style.height = `${cssSize}px`;
+  }
+
+  const rawLeft = out.x - cssSize * 0.5;
+  const rawTop = out.y - cssSize * 0.69;
+  const left = Math.floor(rawLeft);
+  const top = Math.floor(rawTop);
+  const subX = (rawLeft - left) * dpr;
+  const subY = (rawTop - top) * dpr;
+
+  const custom = cfg.customColors?.[cfg.paopao] || {};
+  paopaoCtx.setTransform(1, 0, 0, 1, 0, 0);
+  paopaoCtx.clearRect(0, 0, pxSize, pxSize);
+  PaopaoRig.draw(paopaoCtx, out.pose, {
+    paopao: cfg.paopao,
+    width: pxSize,
+    height: pxSize,
+    dstWidth: pxSize,
+    dstHeight: pxSize,
+    x: pxSize * 0.5,
+    y: pxSize * 0.69,
+    subpixelX: subX,
+    subpixelY: subY,
+    lit: cfg.lit,
+    outlineScale: cfg.outlineScale,
+    stickerBorder: cfg.stickerBorder,
+    groundShadow: true,
+    enableFx: true,
+    masterAlpha: curOpacity,
+    customCoat: custom.coat,
+    customAccent: custom.accent,
+    customEye: custom.eye,
+  });
+
+  paopaoCanvas.style.opacity = '1';
+  paopaoCanvas.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+}
+
+requestAnimationFrame(tick);

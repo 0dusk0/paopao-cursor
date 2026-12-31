@@ -1,0 +1,478 @@
+{
+  "loops": {
+    "roll": [
+      0.1,
+      0.46
+    ],
+    "purr": [
+      0.1,
+      8.03263
+    ],
+    "sleep": [
+      0.1,
+      5.37363
+    ],
+    "pant": [
+      0.1,
+      2.02249
+    ],
+    "dogsleep": [
+      0.1,
+      5.93
+    ],
+    "hamsleep": [
+      0.1,
+      4.25333
+    ],
+    "nibble": [
+      0.1,
+      2.071
+    ],
+    "munch": [
+      0.1,
+      2.27601
+    ],
+    "rabbitsleep": [
+      0.1,
+      3.47172
+    ],
+    "foxchatter": [
+      0.1,
+      3.08
+    ],
+    "bamboo": [
+      0.1,
+      2.39599
+    ],
+    "bubbles": [
+      0.1,
+      4.38701
+    ],
+    "tide": [
+      0.1,
+      4.6
+    ]
+  },
+  "voices": {
+    "cat": {
+      "loud": [
+        "meow1",
+        "meow2",
+        "meow3",
+        "meow4"
+      ],
+      "soft": [
+        "mew1",
+        "mew2"
+      ],
+      "happy": "purr",
+      "sleep": "sleep"
+    },
+    "dog": {
+      "loud": [
+        "bark1",
+        "bark2",
+        "bark3",
+        "bark4"
+      ],
+      "soft": [
+        "boof1",
+        "boof2"
+      ],
+      "happy": "pant",
+      "sleep": "dogsleep",
+      "again": 0.36
+    },
+    "hamster": {
+      "loud": [
+        "squeak1",
+        "squeak2",
+        "squeak3",
+        "squeak4"
+      ],
+      "soft": [
+        "peep1",
+        "peep2"
+      ],
+      "happy": "nibble",
+      "sleep": "hamsleep",
+      "again": 0.3
+    },
+    "pug": {
+      "loud": [
+        "arf1",
+        "arf2",
+        "arf3"
+      ],
+      "soft": [
+        "boof1",
+        "boof2"
+      ],
+      "happy": "pant",
+      "sleep": "dogsleep",
+      "again": 0.36
+    },
+    "dachshund": {
+      "loud": [
+        "ruff1",
+        "ruff2",
+        "ruff3"
+      ],
+      "soft": [
+        "boof1",
+        "boof2"
+      ],
+      "happy": "pant",
+      "sleep": "dogsleep",
+      "again": 0.36
+    },
+    "rabbit": {
+      "loud": [
+        "thump1",
+        "thump2",
+        "thump3"
+      ],
+      "soft": [
+        "thumplow1",
+        "thumplow2"
+      ],
+      "happy": "munch",
+      "sleep": "rabbitsleep",
+      "wait": 0.1,
+      "again": 0.36
+    },
+    "golden": {
+      "loud": [
+        "wuf1",
+        "wuf2",
+        "wuf3"
+      ],
+      "soft": [
+        "boof1",
+        "boof2"
+      ],
+      "happy": "pant",
+      "sleep": "dogsleep",
+      "again": 0.36
+    },
+    "fox": {
+      "loud": [
+        "yip1",
+        "yip2",
+        "yip3"
+      ],
+      "soft": [
+        "yiplow1",
+        "yiplow2"
+      ],
+      "happy": "foxchatter",
+      "sleep": "dogsleep",
+      "again": 0.3
+    },
+    "redpanda": {
+      "loud": [
+        "huff1",
+        "huff2",
+        "huff3"
+      ],
+      "soft": [
+        "hufflow1",
+        "hufflow2"
+      ],
+      "happy": "bamboo",
+      "sleep": "rabbitsleep",
+      "again": 0.3
+    },
+    "crab": {
+      "loud": [
+        "clack1",
+        "clack2",
+        "clack3"
+      ],
+      "soft": [
+        "clacklow1",
+        "clacklow2"
+      ],
+      "happy": "bubbles",
+      "sleep": "tide",
+      "wait": 0.1,
+      "again": 0.3
+    },
+    "spider": {
+      "loud": [
+        "thump1",
+        "thump2",
+        "thump3"
+      ],
+      "soft": [
+        "thumplow1",
+        "thumplow2"
+      ],
+      "happy": "purr",
+      "sleep": "hamsleep",
+      "again": 0.36
+    }
+  },
+  "files": {
+    "meow1": {
+      "file": "cat_and_shared/meow1.mp3",
+      "bytes": 8927
+    },
+    "meow2": {
+      "file": "cat_and_shared/meow2.mp3",
+      "bytes": 11016
+    },
+    "meow3": {
+      "file": "cat_and_shared/meow3.mp3",
+      "bytes": 9449
+    },
+    "meow4": {
+      "file": "cat_and_shared/meow4.mp3",
+      "bytes": 8143
+    },
+    "mew1": {
+      "file": "cat_and_shared/mew1.mp3",
+      "bytes": 4225
+    },
+    "mew2": {
+      "file": "cat_and_shared/mew2.mp3",
+      "bytes": 5270
+    },
+    "pat": {
+      "file": "cat_and_shared/pat.mp3",
+      "bytes": 3441
+    },
+    "pats": {
+      "file": "cat_and_shared/pats.mp3",
+      "bytes": 4225
+    },
+    "rub": {
+      "file": "cat_and_shared/rub.mp3",
+      "bytes": 5008
+    },
+    "drop": {
+      "file": "cat_and_shared/drop.mp3",
+      "bytes": 4486
+    },
+    "fall": {
+      "file": "cat_and_shared/fall.mp3",
+      "bytes": 25384
+    },
+    "roll": {
+      "file": "cat_and_shared/roll.mp3",
+      "bytes": 7359
+    },
+    "purr": {
+      "file": "cat_and_shared/purr.mp3",
+      "bytes": 58192
+    },
+    "sleep": {
+      "file": "cat_and_shared/sleep.mp3",
+      "bytes": 39541
+    },
+    "bark1": {
+      "file": "dog/bark1.mp3",
+      "bytes": 2551
+    },
+    "bark2": {
+      "file": "dog/bark2.mp3",
+      "bytes": 2969
+    },
+    "bark3": {
+      "file": "dog/bark3.mp3",
+      "bytes": 3178
+    },
+    "bark4": {
+      "file": "dog/bark4.mp3",
+      "bytes": 4223
+    },
+    "boof1": {
+      "file": "dog/boof1.mp3",
+      "bytes": 2551
+    },
+    "boof2": {
+      "file": "dog/boof2.mp3",
+      "bytes": 3596
+    },
+    "squeak1": {
+      "file": "hamster/squeak1.mp3",
+      "bytes": 2342
+    },
+    "squeak2": {
+      "file": "hamster/squeak2.mp3",
+      "bytes": 2551
+    },
+    "squeak3": {
+      "file": "hamster/squeak3.mp3",
+      "bytes": 2133
+    },
+    "squeak4": {
+      "file": "hamster/squeak4.mp3",
+      "bytes": 3178
+    },
+    "peep1": {
+      "file": "hamster/peep1.mp3",
+      "bytes": 1506
+    },
+    "peep2": {
+      "file": "hamster/peep2.mp3",
+      "bytes": 3178
+    },
+    "pant": {
+      "file": "dog/pant.mp3",
+      "bytes": 13863
+    },
+    "dogsleep": {
+      "file": "dog/dogsleep.mp3",
+      "bytes": 31051
+    },
+    "hamsleep": {
+      "file": "hamster/hamsleep.mp3",
+      "bytes": 22692
+    },
+    "nibble": {
+      "file": "hamster/nibble.mp3",
+      "bytes": 14019
+    },
+    "arf1": {
+      "file": "dog/arf1.mp3",
+      "bytes": 2342
+    },
+    "arf2": {
+      "file": "dog/arf2.mp3",
+      "bytes": 2760
+    },
+    "arf3": {
+      "file": "dog/arf3.mp3",
+      "bytes": 2133
+    },
+    "ruff1": {
+      "file": "dog/ruff1.mp3",
+      "bytes": 2342
+    },
+    "ruff2": {
+      "file": "dog/ruff2.mp3",
+      "bytes": 2342
+    },
+    "ruff3": {
+      "file": "dog/ruff3.mp3",
+      "bytes": 2969
+    },
+    "thump1": {
+      "file": "rabbit_and_spider/thump1.mp3",
+      "bytes": 2133
+    },
+    "thump2": {
+      "file": "rabbit_and_spider/thump2.mp3",
+      "bytes": 2133
+    },
+    "thump3": {
+      "file": "rabbit_and_spider/thump3.mp3",
+      "bytes": 2133
+    },
+    "thumplow1": {
+      "file": "rabbit_and_spider/thumplow1.mp3",
+      "bytes": 2133
+    },
+    "thumplow2": {
+      "file": "rabbit_and_spider/thumplow2.mp3",
+      "bytes": 2133
+    },
+    "munch": {
+      "file": "rabbit_and_spider/munch.mp3",
+      "bytes": 15273
+    },
+    "rabbitsleep": {
+      "file": "rabbit_and_spider/rabbitsleep.mp3",
+      "bytes": 18774
+    },
+    "wuf1": {
+      "file": "dog/wuf1.mp3",
+      "bytes": 2787
+    },
+    "wuf2": {
+      "file": "dog/wuf2.mp3",
+      "bytes": 2787
+    },
+    "wuf3": {
+      "file": "dog/wuf3.mp3",
+      "bytes": 2787
+    },
+    "huff1": {
+      "file": "redpanda/huff1.mp3",
+      "bytes": 2055
+    },
+    "huff2": {
+      "file": "redpanda/huff2.mp3",
+      "bytes": 2421
+    },
+    "huff3": {
+      "file": "redpanda/huff3.mp3",
+      "bytes": 2421
+    },
+    "hufflow1": {
+      "file": "redpanda/hufflow1.mp3",
+      "bytes": 2238
+    },
+    "hufflow2": {
+      "file": "redpanda/hufflow2.mp3",
+      "bytes": 2604
+    },
+    "clack1": {
+      "file": "crab/clack1.mp3",
+      "bytes": 2238
+    },
+    "clack2": {
+      "file": "crab/clack2.mp3",
+      "bytes": 2055
+    },
+    "clack3": {
+      "file": "crab/clack3.mp3",
+      "bytes": 1689
+    },
+    "clacklow1": {
+      "file": "crab/clacklow1.mp3",
+      "bytes": 1872
+    },
+    "clacklow2": {
+      "file": "crab/clacklow2.mp3",
+      "bytes": 1507
+    },
+    "yip1": {
+      "file": "fox/yip1.mp3",
+      "bytes": 2421
+    },
+    "yip2": {
+      "file": "fox/yip2.mp3",
+      "bytes": 2238
+    },
+    "yip3": {
+      "file": "fox/yip3.mp3",
+      "bytes": 2421
+    },
+    "yiplow1": {
+      "file": "fox/yiplow1.mp3",
+      "bytes": 2421
+    },
+    "yiplow2": {
+      "file": "fox/yiplow2.mp3",
+      "bytes": 2421
+    },
+    "foxchatter": {
+      "file": "fox/foxchatter.mp3",
+      "bytes": 13497
+    },
+    "bamboo": {
+      "file": "redpanda/bamboo.mp3",
+      "bytes": 16057
+    },
+    "bubbles": {
+      "file": "crab/bubbles.mp3",
+      "bytes": 18722
+    },
+    "tide": {
+      "file": "crab/tide.mp3",
+      "bytes": 19558
+    }
+  }
+}

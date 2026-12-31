@@ -1,0 +1,169 @@
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
+
+const APP = 'com.paopao.cursor';
+const IFACE_XML = `<node><interface name="${APP}">
+  <method name="Hide"><arg type="b" direction="in"/></method>
+  <method name="Hotkey"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
+</interface></node>`;
+
+export default class PaopaoCursorExtension extends Extension {
+  enable() {
+    this._hidden = false;
+    this._action = 0;
+    this._beat = 0;
+    this._told = '';
+    this._us = Gio.DBusExportedObject.wrapJSObject(IFACE_XML, this);
+    this._us.export(Gio.DBus.session, '/com/paopao');
+    this._watch = Gio.bus_watch_name(
+      Gio.BusType.SESSION,
+      APP,
+      0,
+      () => this._start(),
+      () => this._stop()
+    );
+  }
+
+  disable() {
+    if (this._beat) this._call('Gone');
+    this._stop();
+    if (this._watch) Gio.bus_unwatch_name(this._watch);
+    if (this._us) this._us.unexport();
+    this._watch = 0;
+    this._us = null;
+    this._tracker = null;
+  }
+
+  _start() {
+    this._stop();
+    this._tracker = global.backend.get_cursor_tracker?.() ?? Meta.CursorTracker.get_for_display(global.display);
+    this._last = 0;
+    this._moved = this._tracker.connect('position-invalidated', () => {
+      if (Date.now() - this._last >= 7) this._tell();
+    });
+    this._pressed = global.display.connect('accelerator-activated', (_, action) => {
+      if (action && action === this._action) this._call('Key');
+    });
+    this._beat = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 25, () => {
+      this._tell();
+      return GLib.SOURCE_CONTINUE;
+    });
+    this._call('Ready');
+  }
+
+  _stop() {
+    if (!this._beat) return;
+    GLib.source_remove(this._beat);
+    if (this._tracker && this._moved) this._tracker.disconnect(this._moved);
+    if (this._pressed) global.display.disconnect(this._pressed);
+    this._beat = 0;
+    this._moved = 0;
+    this._pressed = 0;
+    this._told = '';
+    this.Hide(false);
+    this.Hotkey('');
+  }
+
+  _covered(x, y) {
+    if (Main.actionMode !== Shell.ActionMode.NORMAL) return true;
+    try {
+      const all = Main.layoutManager.uiGroup;
+      let a = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y);
+      while (a && a.get_parent() !== all) a = a.get_parent();
+      const order = all.get_children();
+      return order.indexOf(a) > order.indexOf(global.top_window_group);
+    } catch {
+      return false;
+    }
+  }
+
+  _isFullscreen() {
+    try {
+      const w = global.display.focus_window;
+      return !!(w && w.is_fullscreen && w.is_fullscreen());
+    } catch {
+      return false;
+    }
+  }
+
+  _tell() {
+    this._last = Date.now();
+    const t = this._tracker;
+    const [x, y, mods] = global.get_pointer();
+    const buttons = (mods >> 8) & 7;
+    let hotY = 0;
+    let sprH = 0;
+    try {
+      const pic = t.get_sprite?.();
+      if (pic) {
+        hotY = t.get_hot?.()?.[1] ?? 0;
+        sprH = pic.get_height?.() ?? 0;
+      }
+    } catch {
+
+    }
+    const covered = this._covered(x, y) ? 1 : 0;
+    const full = this._isFullscreen() ? 1 : 0;
+    const now = [
+      Math.round(x), Math.round(y),
+      0, 0, global.screen_width, global.screen_height,
+      covered, buttons, hotY, sprH, full,
+    ].join(' ');
+    if (now !== this._told) {
+      this._told = now;
+      this._call('At', now);
+    }
+  }
+
+  _call(what, text) {
+    Gio.DBus.session.call(
+      APP,
+      '/',
+      APP,
+      what,
+      text ? new GLib.Variant('(s)', [text]) : null,
+      null,
+      Gio.DBusCallFlags.NO_AUTO_START,
+      -1,
+      null,
+      null
+    );
+  }
+
+  Hide(on) {
+    if (on === !!this._hidden || (on && !this._beat)) return;
+    const t = this._tracker;
+    const seat = (global.stage.context?.get_backend() ?? Clutter.get_default_backend()).get_default_seat();
+    this._hidden = on;
+    try {
+      if (on) seat.inhibit_unfocus?.();
+      if (t.inhibit_cursor_visibility) {
+        if (on) t.inhibit_cursor_visibility();
+        else t.uninhibit_cursor_visibility();
+      } else if (t.set_pointer_visible) {
+        t.set_pointer_visible(!on);
+      }
+      if (!on) seat.uninhibit_unfocus?.();
+    } catch {
+
+    }
+  }
+
+  Hotkey(keys) {
+    if (this._action) global.display.ungrab_accelerator(this._action);
+    this._action = 0;
+    if (!keys) return true;
+    const parts = keys.split('+');
+    const key = parts.pop();
+    const accel = parts.map((p) => `<${p}>`).join('') + key;
+    this._action = global.display.grab_accelerator(accel, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
+    if (!this._action) return false;
+    Main.wm.allowKeybinding(Meta.external_binding_name_for_action(this._action), Shell.ActionMode.ALL);
+    return true;
+  }
+}

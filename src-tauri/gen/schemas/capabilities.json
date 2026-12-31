@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Default capabilities for Paopao Cursor dashboard and transparent overlay windows","local":true,"windows":["dashboard","overlay"],"permissions":["core:default","core:event:default","core:window:default","core:tray:default"]}}
