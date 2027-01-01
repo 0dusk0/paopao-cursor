@@ -157,7 +157,7 @@ cargo test --locked
 env -u WAYLAND_DISPLAY xvfb-run -a cargo test --locked -- --include-ignored
 ```
 
-测试会启动独立的临时 D-Bus。虚拟显示测试覆盖 X11 全屏标记、忙碌光标和原生指针的隐藏与恢复。
+
 
 
 ---
