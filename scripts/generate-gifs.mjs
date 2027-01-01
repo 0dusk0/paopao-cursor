@@ -181,8 +181,8 @@ if (!isMainThread) {
   const requested = args.filter((a) => ['dusk', 'shu', 'nian', 'si'].includes(a));
   const paopaos = requested.length ? requested : ['dusk', 'shu', 'nian', 'si'];
   const cellSize = Number(process.env.GIF_CELL || 180);
-  const totalFrames = Number(process.env.GIF_FRAMES || 24);
-  const fps = Number(process.env.GIF_FPS || 15);
+  const totalFrames = Number(process.env.GIF_FRAMES || 40);
+  const fps = Number(process.env.GIF_FPS || 25);
   const numWorkers = Math.min(totalFrames, Math.max(1, Math.min(os.cpus().length, 8)));
 
   const renderPaopaoGif = async (paopao) => {
