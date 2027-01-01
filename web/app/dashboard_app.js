@@ -491,13 +491,10 @@ function syncUI(cfg) {
 
 const shouldRender = createFrameGate();
 let lastTs = performance.now();
-let smoothStageDt = 1 / 60;
 function stageLoop(ts) {
   requestAnimationFrame(stageLoop);
   if (!shouldRender(ts, store.now.fpsCap)) return;
-  const rawDt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
-  smoothStageDt = smoothStageDt * 0.72 + rawDt * 0.28;
-  const dt = Math.abs(rawDt - smoothStageDt) > 0.015 ? rawDt : smoothStageDt;
+  const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
   lastTs = ts;
 
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -562,10 +559,12 @@ function stageLoop(ts) {
     return;
   }
 
+  const box = Math.round(Math.min(260, Math.min(w, h) * 0.64) * dpr * (0.7 + 0.3 * (cfg.sizePct / 100)));
   const out = stageCtrl.update(dt, stageInput, {
     paopao: cfg.paopao,
     behaviorMode: cfg.behaviorMode === 'stationary' ? 'stationary' : 'follow',
-    followDistPx: Math.min(cfg.followDistPx, 110),
+    followDistPx: Math.min(cfg.followDistPx, Math.max(36, Math.min(w - 140, h - 145) * 0.5)),
+    boxSizePx: box / dpr,
     speedMode: cfg.speedMode,
     offActions: cfg.off,
     bounds: { minX: 70, minY: 90, maxX: Math.max(80, w - 70), maxY: Math.max(100, h - 55) },
@@ -575,7 +574,6 @@ function stageLoop(ts) {
 
   if (cfg.sound) audio.syncLoop(out.state);
 
-  const box = Math.round(Math.min(260, Math.min(w, h) * 0.64) * dpr * (0.7 + 0.3 * (cfg.sizePct / 100)));
   PaopaoRig.draw(stageCtx, out.pose, {
     ...renderOptsFor(cfg.paopao, cfg),
     width: box,

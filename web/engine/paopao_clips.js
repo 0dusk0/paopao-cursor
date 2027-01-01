@@ -24,7 +24,8 @@ export function evalIdle(t, eyeOpen = 1, paopao = 'dusk') {
     const tap = Math.sin(t * 4.3);
     p.bounceY = 0.058 * miniHop;
     p.pitch = 0.052 + 0.036 * Math.sin(t * 2.15) + 0.04 * miniHop;
-    p.roll = 0.068 * Math.sin(t * 2.55);
+    p.roll = 0.078 * Math.sin(t * 2.55);
+    p.swayYaw = 0.12 * Math.sin(t * 2.55 - 0.48);
     p.squashY = 1.0 + 0.048 * breath + 0.065 * miniHop;
     p.stretchXZ = 1.0 - 0.026 * breath - 0.032 * miniHop;
     p.footFL = [0, 0.024 * Math.max(0, tap) + 0.030 * miniHop, 0.025 * Math.max(0, tap)];
@@ -80,7 +81,8 @@ export function evalWalkPhase(phase, t, speed01 = 0.65, amp = 1.0, paopao = 'dus
 
   const rise = s * s;
   p.walkGrounding = 1;
-  p.roll = (si ? 0.072 : nian ? 0.062 : dusk ? 0.048 : 0.052) * s * a;
+  if (si) p.swayYaw = 0.14 * Math.sin(phase - 0.48) * a;
+  p.roll = (si ? 0.105 : nian ? 0.062 : dusk ? 0.048 : 0.052) * s * a;
   p.bounceY = (si ? 0.035 : nian ? 0.030 : 0.024) * lerp(0.65, 1, speed01) * rise * a;
   p.pitch = -(si ? 0.044 : nian ? 0.040 : 0.030) * (1 - 0.45 * rise) * a;
   p.squashY = 1.0 + (si ? 0.092 : nian ? 0.072 : 0.058) * (rise - 0.5) * a;
@@ -328,7 +330,8 @@ export function evalHappyHop(t, paopao = 'dusk', phaseOverride = null) {
   const arc = hopArc(ph);
   p.bounceY = (si ? 0.085 : nian ? 0.07 : 0.05) + (si ? 0.29 : nian ? 0.26 : dusk ? 0.19 : 0.22) * arc;
   p.pitch = (si ? 0.30 : nian ? 0.30 : dusk ? 0.20 : 0.26) + (si ? 0.13 : 0.10) * arc;
-  p.roll = (si ? 0.175 : nian ? 0.12 : dusk ? 0.09 : 0.07) * Math.sin(ph * 0.5);
+  if (si) p.swayYaw = 0.40 * Math.sin(ph * 0.5 - 0.48);
+  p.roll = (si ? 0.225 : nian ? 0.12 : dusk ? 0.09 : 0.07) * Math.sin(ph * 0.5);
   p.squashY = lerp(si ? 0.83 : nian ? 0.86 : 0.88, si ? 1.15 : nian ? 1.12 : 1.09, arc);
   p.stretchXZ = lerp(si ? 1.11 : nian ? 1.08 : 1.07, si ? 0.92 : nian ? 0.94 : 0.95, arc);
   const kick = Math.sin(ph * 2.0);

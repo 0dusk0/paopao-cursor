@@ -11,6 +11,13 @@ export const BehaviorMode = Object.freeze({
   Stationary: 'stationary',
 });
 
+// The origin is at the feet. Approximate the silhouette along the cursor
+// direction in CSS pixels, leaving a small clear area around the hotspot.
+function followRadius(distance, boxSize, ny) {
+  const reach = (48 - 44 * ny + 6 * ny * ny) * boxSize / 204;
+  return Math.max(distance, reach + 8);
+}
+
 export class PaopaoController {
   constructor(x = 400, y = 400) {
     this.posX = x;
@@ -200,14 +207,12 @@ export class PaopaoController {
   _steerFacing(desiredYaw, omega, dt) {
     let diff = wrapAngle(desiredYaw - this.facingYaw);
     if (this._turnDirLock === 0 && Math.abs(diff) > 2.35) {
-      this._turnDirLock = this.facingYaw >= 0 ? -1 : 1;
+      this._turnDirLock = Math.sign(diff);
     }
-    if (this._turnDirLock !== 0) {
-      if (diff * this._turnDirLock < 0) diff += this._turnDirLock * TAU;
-      if (Math.abs(diff) < 0.45) this._turnDirLock = 0;
-    }
+    if (Math.abs(diff) < 1.8) this._turnDirLock = 0;
+    if (diff * this._turnDirLock < 0) diff += this._turnDirLock * TAU;
     const w = clamp(omega * 1.15, 3.0, 22.0);
-    const sub = dt > 0.016 ? 2 : 1;
+    const sub = Math.ceil(dt * 120);
     const h = dt / sub;
     for (let s = 0; s < sub; s++) {
       const acc = diff * (w * w) - this._yawVel * (1.92 * w);
@@ -216,6 +221,23 @@ export class PaopaoController {
       this.facingYaw = wrapAngle(this.facingYaw + step);
       diff -= step;
     }
+  }
+
+  // Exact critically damped step. Limit the spring displacement rather than
+  // clipping the velocity, so a long chase eases into braking continuously.
+  _followStep(dx, dy, omega, maxSpeed, dt, bounds) {
+    const scale = Math.min(1, 2 * maxSpeed / (omega * Math.max(1e-6, Math.hypot(dx, dy))));
+    dx *= scale;
+    dy *= scale;
+    const decay = Math.exp(-omega * dt);
+    const v = dt * decay;
+    const k = 1 - decay - omega * v;
+    const x = this.posX + k * dx + v * this.velX;
+    const y = this.posY + k * dy + v * this.velY;
+    this.posX = clamp(x, bounds.minX, bounds.maxX);
+    this.posY = clamp(y, bounds.minY, bounds.maxY);
+    this.velX = x === this.posX ? (decay - omega * v) * this.velX + omega * omega * v * dx : 0;
+    this.velY = y === this.posY ? (decay - omega * v) * this.velY + omega * omega * v * dy : 0;
   }
 
   _advanceSleep(dt, allowRest) {
@@ -317,17 +339,20 @@ export class PaopaoController {
     this._smoothCurY = lerp(this._smoothCurY, input.cursorY, curAlpha);
 
     let moving = false;
+    let backingUp = false;
     let zooming = false;
     let skidding = false;
     let skidIntensity = 0;
 
     if (behavior === BehaviorMode.Follow) {
-      const stopRadius = followDist;
-      const keepOutRadius = followDist >= 90 ? Math.max(0, followDist - 40) : 0;
       const toX = this._smoothCurX - this.posX;
       const toY = this._smoothCurY - this.posY;
       const dist = Math.hypot(toX, toY);
-      const excess = Math.max(0, dist - stopRadius);
+      const nx = dist > 0.5 ? toX / dist : Math.sin(this.facingYaw);
+      const ny = dist > 0.5 ? toY / dist : Math.cos(this.facingYaw);
+      const boxSize = cfg.boxSizePx || 204;
+      const desired = followRadius(followDist, boxSize, ny);
+      const excess = dist - desired;
 
       if (input.leftDown && actionOn('drag')) {
         if (cDist > 0.5 || excess > 2.0) this._dragHoldTimer = 0.28;
@@ -336,89 +361,70 @@ export class PaopaoController {
         this._dragHoldTimer = 0;
       }
 
-      const tooClose = keepOutRadius > 0 && dist < keepOutRadius && !input.leftDown;
-      if (tooClose) {
-        this._closeTimer += dt;
-        const away = keepOutRadius - dist;
-        if (away > 1.5 && this._closeTimer > 0.08) {
-          this._wakeIfSleeping();
-          let ax = -toX, ay = -toY;
-          if (dist < 1e-3) {
-            ax = this.posX >= (bounds.minX + bounds.maxX) * 0.5 ? -1 : 1;
-            ay = 0.35;
-          }
-          const al = Math.hypot(ax, ay) || 1;
-          ax /= al; ay /= al;
-          const sidestepSpd = clamp(away * 3.0, 48, 220);
-          const alpha = 1 - Math.exp(-dt * 9.5);
-          this.velX = lerp(this.velX, ax * sidestepSpd, alpha);
-          this.velY = lerp(this.velY, ay * sidestepSpd, alpha);
-          this.posX = clamp(this.posX + this.velX * dt, bounds.minX, bounds.maxX);
-          this.posY = clamp(this.posY + this.velY * dt, bounds.minY, bounds.maxY);
-          const spd = Math.hypot(this.velX, this.velY);
-          if (spd > 10) {
-            moving = true;
-            this._idleTimer = 0;
-            this._steerFacing(Math.atan2(this.velX, this.velY), 10.5, dt);
-          }
+      // Let a passing pointer or a deliberate drag cross the pet without a dodge.
+      const tolerance = 0.75;
+      this._closeTimer = excess < -tolerance && !input.leftDown ? this._closeTimer + dt : 0;
+      const retreat = this._closeTimer >= 0.10;
+      const chase = excess > tolerance;
+      // Approach the edge of the tolerance band continuously, even at 1 px/s.
+      const radius = desired + (retreat ? -tolerance : tolerance);
+      let dx = 0, dy = 0;
+      if (chase || retreat) {
+        let tx = this._smoothCurX - nx * radius;
+        let ty = this._smoothCurY - ny * radius;
+        // Slide along the edge when the desired retreat would leave the screen.
+        if (retreat && (tx < bounds.minX || tx > bounds.maxX)) {
+          tx = clamp(tx, bounds.minX, bounds.maxX);
+          const room = Math.sqrt(Math.max(0, radius ** 2 - (tx - this._smoothCurX) ** 2));
+          const down = this._smoothCurY + room, up = this._smoothCurY - room;
+          ty = (down <= bounds.maxY && ny <= 0) || up < bounds.minY ? down : up;
+        }
+        if (retreat && (ty < bounds.minY || ty > bounds.maxY)) {
+          ty = clamp(ty, bounds.minY, bounds.maxY);
+          const room = Math.sqrt(Math.max(0, radius ** 2 - (ty - this._smoothCurY) ** 2));
+          const right = this._smoothCurX + room, left = this._smoothCurX - room;
+          tx = (right <= bounds.maxX && nx <= 0) || left < bounds.minX ? right : left;
+        }
+        dx = clamp(tx, bounds.minX, bounds.maxX) - this.posX;
+        dy = clamp(ty, bounds.minY, bounds.maxY) - this.posY;
+      }
+      const gap = Math.hypot(dx, dy);
+      const speed = Math.hypot(this.velX, this.velY);
+      const forward = this.velX * nx + this.velY * ny;
+      backingUp = retreat || (!chase && forward < 0);
+      skidding = chase && gap > 24 && speed > 340 && forward < -0.25 * speed;
+      if (skidding) skidIntensity = clamp((speed - 280) / 560, 0.3, 1.0);
+      this._chaseTime = chase && !skidding && gap > 1
+        ? Math.min(3.5, this._chaseTime + dt) : Math.max(0, this._chaseTime - dt * 3.5);
+      const turbo = speedMode === 'turbo';
+      const boost = turbo ? smoothstep(0.20, 0.85, this._chaseTime) * smoothstep(70, 270, gap) : 0;
+      const limit = retreat ? 240 : turbo ? lerp(640, 1150, boost) : 480;
+      const omega = skidding ? 10 : retreat ? 13 : turbo ? 17 : 14;
+      this._followStep(dx, dy, omega, limit, dt, bounds);
+
+      const spd = Math.hypot(this.velX, this.velY);
+      moving = spd > (this._wasMoving ? 7 : 14);
+      if (moving) {
+        this._wakeIfSleeping();
+        this._idleTimer = 0;
+        this._peakMoveSpeed = Math.max(this._peakMoveSpeed, spd);
+        if (turbo && spd > 460 && gap > 110) this._zoomingLatch = true;
+        if (!turbo || !chase || spd < 300 || gap < 48) this._zoomingLatch = false;
+        zooming = this._zoomingLatch && !skidding;
+        if (!skidding) {
+          const yaw = backingUp ? Math.atan2(nx, ny) : Math.atan2(this.velX, this.velY);
+          this._steerFacing(yaw, zooming ? 16 : 12, dt);
         }
       } else {
-        this._closeTimer = 0;
-        if (excess > 2.5) {
-          this._wakeIfSleeping();
-          this._idleTimer = 0;
-          const nx = toX / dist, ny = toY / dist;
-          const curSpd = Math.hypot(this.velX, this.velY);
-          const dotDir = curSpd > 1e-3 ? (this.velX * nx + this.velY * ny) / curSpd : 1.0;
-
-          if (curSpd > 340 && dotDir < -0.25 && excess > 24) {
-            skidding = true;
-            skidIntensity = clamp((curSpd - 280) / 560, 0.3, 1.0);
-            this._chaseTime = Math.max(0, this._chaseTime - dt * 4.0);
-            const decel = 1 - Math.exp(-dt * 12.0);
-            this.velX = lerp(this.velX, nx * 80, decel);
-            this.velY = lerp(this.velY, ny * 80, decel);
-          } else {
-            this._chaseTime = Math.min(3.5, this._chaseTime + dt);
-            const turboBoost = speedMode === 'turbo'
-              ? 1.0 + 1.85 * smoothstep(0.32, 1.35, this._chaseTime) * smoothstep(95, 290, excess)
-              : 1.0;
-            const targetSpd = clamp(excess * 3.8 * turboBoost, 32, speedMode === 'turbo' ? 1150 : 480);
-            const accel = 1 - Math.exp(-dt * (speedMode === 'turbo' ? 11.5 : 8.5));
-            this.velX = lerp(this.velX, nx * targetSpd, accel);
-            this.velY = lerp(this.velY, ny * targetSpd, accel);
-          }
-
-          this.posX = clamp(this.posX + this.velX * dt, bounds.minX, bounds.maxX);
-          this.posY = clamp(this.posY + this.velY * dt, bounds.minY, bounds.maxY);
-
-          const spd = Math.hypot(this.velX, this.velY);
-          this._peakMoveSpeed = Math.max(this._peakMoveSpeed, spd);
-          moving = spd > 14;
-          if (speedMode === 'turbo') {
-            if (!this._zoomingLatch && spd > 460 && excess > 110) this._zoomingLatch = true;
-            if (this._zoomingLatch && (spd < 300 || excess < 48)) this._zoomingLatch = false;
-            zooming = this._zoomingLatch && !skidding;
-          }
-          if (!skidding && spd > 12) {
-            this._steerFacing(Math.atan2(this.velX, this.velY), zooming ? 16.0 : 12.0, dt);
-          }
-        } else {
-          this._chaseTime = Math.max(0, this._chaseTime - dt * 3.5);
-          this._zoomingLatch = false;
-          const damp = Math.exp(-dt * 14.0);
-          this.velX *= damp;
-          this.velY *= damp;
-          if (this._wasMoving && this._peakMoveSpeed > 180) {
-            this._brakeTimer = this._brakeDur = 0.36;
-            this._brakeStrength = clamp((this._peakMoveSpeed - 150) / 500, 0.35, 1.0);
-          }
-          this._peakMoveSpeed = 0;
-          this._idleTimer += dt;
-          if (cDist > 1.5 && this._sleepStage === 'awake') {
-            const lookYaw = Math.atan2(toX, toY);
-            this._steerFacing(lookYaw, 4.5, dt);
-          }
+        this._zoomingLatch = false;
+        if (this._wasMoving && this._peakMoveSpeed > 180) {
+          this._brakeTimer = this._brakeDur = 0.36;
+          this._brakeStrength = clamp((this._peakMoveSpeed - 150) / 500, 0.35, 1.0);
+        }
+        this._peakMoveSpeed = 0;
+        this._idleTimer += dt;
+        if (dist > 2 && this._sleepStage === 'awake') {
+          this._steerFacing(Math.atan2(nx, ny), 6, dt);
         }
       }
       this._wasMoving = moving;
@@ -542,7 +548,7 @@ export class PaopaoController {
     const speed01 = clamp(spd / 420, 0, 1);
     const paopaoPace = paopao === 'si' ? 1.14 : paopao === 'nian' ? 1.06 : 1.0;
     if (moving) {
-      const wStep = dt * walkFreq(speed01) * paopaoPace;
+      const wStep = dt * walkFreq(speed01) * paopaoPace * (backingUp ? -1 : 1);
       this._walkPhase = (this._walkPhase + wStep) % (TAU * 100);
       if (zooming) {
         this._runPhase = (this._runPhase + dt * (paopao === 'si' ? 17.4 : paopao === 'nian' ? 16.0 : 15.0)) % (TAU * 100);
@@ -653,7 +659,7 @@ export class PaopaoController {
     const bankTarget = clamp(-yawVel * 0.026 - sideAcc / 16000, -0.14, 0.14);
     const accelLeanTarget = clamp(-fwdAcc / 18000, -0.09, 0.09);
 
-    const sub = dt > 0.016 ? 2 : 1;
+    const sub = Math.ceil(dt * 120);
     const h = dt / sub;
     const kCharm = 76.0, dCharm = 7.6;
     for (let s = 0; s < sub; s++) {

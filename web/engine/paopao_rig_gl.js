@@ -457,34 +457,7 @@ vec4 evalBodyAlbedo(vec3 pLocal, vec3 nLocal, float aaWorld, out float accentMas
       col = mix(col, blushCol, ba);
     }
 
-    if (uPaopao == 3) {
-      float bAx = abs(fx - lk.x * 0.32);
-      float bFy = fy - lk.y * 0.32;
-      float bCx = 0.415, bCy = 0.295, bRad = 0.148, a0 = 0.13 * PI, a1 = 0.87 * PI, bTilt = 0.22, bTh = 0.036;
-      if (uExpr == 2) { bCx = 0.410; bCy = 0.340; bRad = 0.156; a0 = 0.09 * PI; a1 = 0.91 * PI; bTilt = 0.17; bTh = 0.038; }
-      else if (uExpr == 4) { bCx = 0.415; bCy = 0.335; bRad = 0.142; a0 = 0.16 * PI; a1 = 0.84 * PI; bTilt = -0.14; bTh = 0.032; }
-      else if (uExpr == 3) { bCx = 0.415; bCy = 0.268; bRad = 0.142; a0 = 0.15 * PI; a1 = 0.88 * PI; bTilt = 0.28; bTh = 0.036; }
-      else if (uExpr == 5) { bCx = 0.405; bCy = 0.215; bRad = 0.138; a0 = 0.24 * PI; a1 = 0.76 * PI; bTilt = 0.05; bTh = 0.030; }
-      else if (uExpr == 0) { bCy = mix(0.200, 0.295, uEyeOpen); bTilt = mix(0.05, 0.22, uEyeOpen); }
-      vec2 bp = vec2(bAx - bCx, bFy - bCy);
-      float bct = cos(bTilt), bst = sin(bTilt);
-      vec2 br = vec2(bp.x * bct + bp.y * bst, -bp.x * bst + bp.y * bct);
-      float aMid = 0.5 * (a0 + a1);
-      float aHalf = 0.5 * (a1 - a0);
-      float ang = (abs(br.x) + abs(br.y) < 1e-6) ? aMid : atan(br.y, br.x);
-      float dAng = ang - aMid;
-      if (dAng < -PI) dAng += TAU;
-      if (dAng > PI) dAng -= TAU;
-      float ac = aMid + clamp(dAng, -aHalf, aHalf);
-      float uArc = (ac - a0) / max(a1 - a0, 1e-4);
-      float taper = 0.56 + 0.44 * sin(uArc * PI);
-      float dArc = length(br - vec2(cos(ac), sin(ac)) * bRad) - bTh * taper;
-      float fillA = (1.0 - smoothstep(-aa, aa, dArc)) * faceFade;
-      float rimA = (1.0 - smoothstep(0.0, aa + 0.014, abs(dArc))) * faceFade;
-      col = mix(col, uBrowFill, fillA);
-      col = mix(col, uBrowEdge, rimA * 0.72);
-      accentMask = max(accentMask, max(fillA, rimA * 0.72));
-    } else {
+    {
       float browY = (uPaopao == 2) ? 0.43 : ((uPaopao == 0) ? 0.40 : 0.39);
       if (uExpr == 2) browY = (uPaopao == 2) ? 0.45 : 0.43;
       if (uExpr == 4) browY = 0.46;
@@ -492,20 +465,21 @@ vec4 evalBodyAlbedo(vec3 pLocal, vec3 nLocal, float aaWorld, out float accentMas
       if (uExpr == 5) browY = 0.29;
       else if (uExpr == 0) browY = mix(0.29, browY, uEyeOpen);
 
-      float bx = abs(fx - lk.x * 0.32) - ((uPaopao == 0) ? 0.38 : 0.36);
+      float bx = abs(fx - lk.x * 0.32) - (uPaopao == 3 ? 0.28 : (uPaopao == 0 ? 0.38 : 0.36));
       float by = fy - lk.y * 0.32 - browY;
       if (uPaopao == 2 && uExpr != 5 && uExpr != 4 && uExpr != 2) {
         float rx = bx * 0.956 + by * 0.292;
         float ry = -bx * 0.292 + by * 0.956;
         bx = rx; by = ry;
       }
-      float rxR = (uPaopao == 0) ? 0.105 : 0.122;
-      float ryR = (uPaopao == 0) ? 0.085 : 0.078;
+      float rxR = uPaopao == 3 ? 0.098 : (uPaopao == 0 ? 0.105 : 0.122);
+      float ryR = uPaopao == 3 ? 0.084 : (uPaopao == 0 ? 0.085 : 0.078);
       vec2 bp = vec2(bx / rxR, by / ryR);
       float dBrow = (length(bp) - 1.0) * 0.092;
       float fillA = (1.0 - smoothstep(-aa, aa, dBrow)) * faceFade;
-      float rimA = (1.0 - smoothstep(0.0, aa + 0.015, abs(dBrow))) * faceFade;
+      float rimA = uPaopao == 3 ? 0.0 : (1.0 - smoothstep(0.0, aa + 0.015, abs(dBrow))) * faceFade;
       col = mix(col, uBrowFill, fillA);
+      if (uPaopao == 3) inkMask = max(inkMask, fillA);
       col = mix(col, uBrowEdge, rimA * 0.85);
       accentMask = max(accentMask, max(fillA, rimA * 0.85));
     }

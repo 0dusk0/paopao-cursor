@@ -113,7 +113,8 @@ export function preparePaopaoFrame(pose, opts = {}) {
   const elev = cameraElevDeg * DEG2RAD;
   const camRot = matRotX(elev);
   const camDist = opts.camDist == null ? 5.8 : clamp(opts.camDist, 3.0, 40.0);
-  const charToWorld = matMul(matMul(matRotY(pose.yaw), matRotX(-pose.pitch)), matRotZ(pose.roll));
+  const yaw = pose.yaw + (pose.swayYaw || 0);
+  const charToWorld = matMul(matMul(matRotY(yaw), matRotX(-pose.pitch)), matRotZ(pose.roll));
   const localToCam = matMul(camRot, charToWorld);
   const camToLocal = matTranspose(localToCam);
   const rootOffsetCam = matMulV(camRot, [0, pose.bounceY, 0]);
@@ -553,7 +554,7 @@ export function preparePaopaoFrame(pose, opts = {}) {
   const size = (1 - lift * 0.42) * stXZ;
   // cy = -z sin(elev) / (1 - z cos(elev) / camDist), so w = 1 - cy cot(elev) / camDist.
   const shadowPlane = [1 / sinElev, -Math.cos(elev) / (camDist * sinElev),
-    Math.cos(pose.yaw), Math.sin(pose.yaw)];
+    Math.cos(yaw), Math.sin(yaw)];
   const shadowShape = [1 / (size * lerp(0.61, 0.50, longAmt)),
     1 / (size * lerp(0.79, 0.48, longAmt)), 0.08 * (1 - longAmt), 0.24 - lift * 0.14];
 

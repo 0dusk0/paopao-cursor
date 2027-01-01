@@ -74,7 +74,6 @@ function syncCursor(cfg) {
     if (lastFlags === key) lastFlags = '';
   });
 }
-let smoothDt = 1 / 60;
 let lastMarkKey = '';
 
 function syncSettingsToRuntime(cfg) {
@@ -246,9 +245,7 @@ function renderFrame(nowMs) {
   const cfg = store.now;
   if (!shouldRender(nowMs, cfg.fpsCap)) return;
 
-  const rawDt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
-  smoothDt = smoothDt * 0.70 + rawDt * 0.30;
-  const dt = Math.abs(rawDt - smoothDt) > 0.015 ? rawDt : smoothDt;
+  const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
   lastFrameMs = nowMs;
 
   const hidden = !cfg.enabled || input.covered || (cfg.hideInFullscreen && input.fullscreen);
@@ -268,10 +265,12 @@ function renderFrame(nowMs) {
     return;
   }
 
+  const cssSize = Math.round(204 * (cfg.sizePct / 100));
   const out = controller.update(dt, input, {
     paopao: cfg.paopao,
     behaviorMode: cfg.behaviorMode,
     followDistPx: cfg.followDistPx,
+    boxSizePx: cssSize,
     speedMode: cfg.speedMode,
     offActions: cfg.off,
     bounds: getBounds(),
@@ -283,7 +282,6 @@ function renderFrame(nowMs) {
   audio.syncLoop(out.state);
 
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const cssSize = Math.round(204 * (cfg.sizePct / 100));
   const pxSize = Math.round(cssSize * dpr);
 
   if (paopaoCanvas.width !== pxSize || paopaoCanvas.height !== pxSize) {

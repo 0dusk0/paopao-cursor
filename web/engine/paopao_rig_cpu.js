@@ -441,42 +441,7 @@ function evalBodyAlbedo(f, px, py, pz, nx, ny, nz, aaWorld) {
       setCol(pal.blush, ba);
     }
 
-    if (f.isSi) {
-      const browFill = f.customAccent ? f.customAccent.base : pal.browFill;
-      const browEdge = f.customAccent ? f.customAccent.shad : pal.browEdge;
-      const bAx = Math.abs(fx - lookX * 0.32);
-      const bFy = fy - lookY * 0.32;
-      let bCx = 0.415, bCy = 0.295, bRad = 0.148, a0 = 0.13 * PI, a1 = 0.87 * PI, bTilt = 0.22, bTh = 0.036;
-      if (expr === FaceExpr.Happy) {
-        bCx = 0.410; bCy = 0.340; bRad = 0.156; a0 = 0.09 * PI; a1 = 0.91 * PI; bTilt = 0.17; bTh = 0.038;
-      } else if (expr === FaceExpr.Shock) {
-        bCx = 0.415; bCy = 0.335; bRad = 0.142; a0 = 0.16 * PI; a1 = 0.84 * PI; bTilt = -0.14; bTh = 0.032;
-      } else if (expr === FaceExpr.Pounce) {
-        bCx = 0.415; bCy = 0.268; bRad = 0.142; a0 = 0.15 * PI; a1 = 0.88 * PI; bTilt = 0.28; bTh = 0.036;
-      } else if (expr === FaceExpr.Sleep) {
-        bCx = 0.405; bCy = 0.215; bRad = 0.138; a0 = 0.24 * PI; a1 = 0.76 * PI; bTilt = 0.05; bTh = 0.030;
-      } else if (expr === FaceExpr.Default) {
-        bCy = lerp(0.200, 0.295, f.pose.eyeOpen);
-        bTilt = lerp(0.05, 0.22, f.pose.eyeOpen);
-      }
-      const bpx = bAx - bCx, bpy = bFy - bCy;
-      const bct = Math.cos(bTilt), bst = Math.sin(bTilt);
-      const brx = bpx * bct + bpy * bst;
-      const bry = -bpx * bst + bpy * bct;
-      const aMid = 0.5 * (a0 + a1);
-      const aHalf = 0.5 * (a1 - a0);
-      let dAng = Math.atan2(bry, brx) - aMid;
-      if (dAng < -PI) dAng += TAU;
-      if (dAng > PI) dAng -= TAU;
-      const ac = aMid + clamp(dAng, -aHalf, aHalf);
-      const uArc = (ac - a0) / Math.max(a1 - a0, 1e-4);
-      const taper = 0.56 + 0.44 * Math.sin(uArc * PI);
-      const dArc = Math.hypot(brx - bRad * Math.cos(ac), bry - bRad * Math.sin(ac)) - bTh * taper;
-      const fillA = (1.0 - smoothstep(-aa, aa, dArc)) * faceFade;
-      const rimA = (1.0 - smoothstep(0.0, aa + 0.014, Math.abs(dArc))) * faceFade;
-      setCol(browFill, fillA, false, true);
-      setCol(browEdge, rimA * 0.72, false, true);
-    } else {
+    {
       let browY = f.isNian ? 0.43 : f.isDusk ? 0.40 : 0.39;
       if (expr === FaceExpr.Happy) browY = f.isNian ? 0.45 : 0.43;
       if (expr === FaceExpr.Shock) browY = 0.46;
@@ -484,22 +449,23 @@ function evalBodyAlbedo(f, px, py, pz, nx, ny, nz, aaWorld) {
       if (expr === FaceExpr.Sleep) browY = 0.29;
       else if (expr === FaceExpr.Default) browY = lerp(0.29, f.isNian ? 0.43 : f.isDusk ? 0.40 : 0.39, f.pose.eyeOpen);
 
-      let bx = Math.abs(fx - lookX * 0.32) - (f.isDusk ? 0.38 : 0.36);
+      let bx = Math.abs(fx - lookX * 0.32) - (f.isSi ? 0.28 : f.isDusk ? 0.38 : 0.36);
       let by = fy - lookY * 0.32 - browY;
       if (f.isNian && expr !== FaceExpr.Sleep && expr !== FaceExpr.Shock && expr !== FaceExpr.Happy) {
         const rx = bx * 0.956 + by * 0.292;
         const ry = -bx * 0.292 + by * 0.956;
         bx = rx; by = ry;
       }
-      const rxR = f.isDusk ? 0.105 : 0.122;
-      const ryR = f.isDusk ? 0.085 : 0.078;
+      const rxR = f.isSi ? 0.098 : f.isDusk ? 0.105 : 0.122;
+      const ryR = f.isSi ? 0.084 : f.isDusk ? 0.085 : 0.078;
       const dBrow = (Math.hypot(bx / rxR, by / ryR) - 1.0) * 0.092;
       const fillA = (1.0 - smoothstep(-aa, aa, dBrow)) * faceFade;
       const rimA = (1.0 - smoothstep(0.0, aa + 0.015, Math.abs(dBrow))) * faceFade;
-      const browFill = (f.isDusk && f.customAccent) ? f.customAccent.base : pal.browFill;
-      const browEdge = (f.isDusk && f.customAccent) ? f.customAccent.shad : pal.browEdge;
-      setCol(browFill, fillA, false, true);
-      setCol(browEdge, rimA * 0.85, false, true);
+      const tintBrow = (f.isDusk || f.isSi) && f.customAccent;
+      const browFill = tintBrow ? f.customAccent.base : pal.browFill;
+      const browEdge = tintBrow ? f.customAccent.shad : pal.browEdge;
+      setCol(browFill, fillA, f.isSi, true);
+      if (!f.isSi) setCol(browEdge, rimA * 0.85, false, true);
     }
 
     const ax = Math.abs(fx);

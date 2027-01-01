@@ -35,6 +35,7 @@ export function lerpAngle(a, b, t) {
 export function restPose() {
   return {
     yaw: 0,
+    swayYaw: 0,
     pitch: 0,
     roll: 0,
     bounceY: 0,
@@ -83,6 +84,7 @@ export function clonePose(p) {
 export function lerpPose(a, b, t) {
   return {
     yaw: lerpAngle(a.yaw, b.yaw, t),
+    swayYaw: lerp(a.swayYaw, b.swayYaw, t),
     pitch: lerp(a.pitch, b.pitch, t),
     roll: lerp(a.roll, b.roll, t),
     walkGrounding: lerp(a.walkGrounding, b.walkGrounding, t),
@@ -134,7 +136,7 @@ export function lerpPose(a, b, t) {
 }
 
 const SCALAR_KEYS = [
-  'pitch', 'roll', 'bounceY', 'walkGrounding', 'squashY', 'stretchXZ', 'stretchAmt',
+  'swayYaw', 'pitch', 'roll', 'bounceY', 'walkGrounding', 'squashY', 'stretchXZ', 'stretchAmt',
   'tailWag', 'tailLift', 'hornWiggle',
   'charmSwingX', 'charmSwingZ', 'charmTwist', 'beadJiggle',
   'eyeOpen', 'lookX', 'lookY', 'blush',
