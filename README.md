@@ -46,7 +46,7 @@
 
 ## Releases 下载与安装
 
-前往 [GitHub Releases](https://github.com/0dusk0/paopao-cursor/releases) 直接下载对应平台开箱即用的便携版或安装包：
+前往 [GitHub Releases](https://github.com/0dusk0/paopao-cursor/releases) 直接下载对应平台开箱即用的tar或安装包：
 
 | 平台 | 发行文件 | 说明 |
 | :--- | :--- | :--- |
@@ -54,7 +54,7 @@
 | **Windows (x64 安装版)** | `PaopaoCursor-windows-x64-setup.exe` / `.msi` | 双击向导安装到系统 |
 | **Linux (x64 单文件)** | `PaopaoCursor-linux-x64.AppImage` | 赋予可执行权限（`chmod +x`）后直接运行 |
 | **Linux (Ubuntu / Debian)** | `PaopaoCursor-linux-x64.deb` | `sudo apt install ./PaopaoCursor-linux-x64.deb` |
-| **Linux ** | `PaopaoCursor-linux-x64-portable.tar.gz` | 解压后运行 `./PaopaoCursor`（内含 Hyprland、GNOME 和 KDE 桥接脚本） |
+| **Linux taz** | `PaopaoCursor-linux-x64-portable.tar.gz` | 解压后运行 `./PaopaoCursor`（内含 Hyprland、GNOME 和 KDE 桥接脚本） |
 | **macOS (Apple Silicon / Intel)** | `PaopaoCursor-macos-aarch64.dmg` / `x64.dmg` | 挂载后拖入 Applications 即可运行 |
 
 
@@ -130,11 +130,11 @@ sudo pacman -U dist/paopao-cursor-1.0.7-1-x86_64.pkg.tar.zst
 paopao-cursor
 ```
 
-也支持在 Arch Linux 上从源码构建。安装依赖 `base-devel rust webkit2gtk-4.1 gtk3 gtk-layer-shell libayatana-appindicator nodejs npm` 后，依次运行 `(cd src-tauri && cargo build --release --locked)` 和 `npm run package:arch`。便携版运行同样依赖 GTK3、WebKitGTK 4.1、`gtk-layer-shell` 和 `libayatana-appindicator`。
+也支持在 Arch Linux 上从源码构建。安装依赖 `base-devel rust webkit2gtk-4.1 gtk3 gtk-layer-shell libayatana-appindicator nodejs npm` 后，依次运行 `(cd src-tauri && cargo build --release --locked)` 和 `npm run package:arch`。tar运行同样依赖 GTK3、WebKitGTK 4.1、`gtk-layer-shell` 和 `libayatana-appindicator`。
 
 - **运行机制**：通过 [Hyprland IPC](https://wiki.hypr.land/ipc/) 获取光标位置及当前工作区的全屏状态；悬浮层基于 GTK3 layer-shell 实现（命名空间为 `paopao-cursor`），无需配置窗口规则，也无需 `root` 或 `input` 组权限。
 - **连接排查**：若控制面板未连接，请确认当前终端已继承 `HYPRLAND_INSTANCE_SIGNATURE`、`WAYLAND_DISPLAY` 和 `XDG_RUNTIME_DIR` 环境变量。若环境中设置过 `GDK_BACKEND=x11`，请改用 `GDK_BACKEND=wayland paopao-cursor` 启动。
-- **全局交互（可选）**：如需启用全局按键与滚轮交互，使用 Hyprland Lua 配置时将下方一行加入 `hyprland.lua`（便携版请将路径替换为解压目录下 `linux-bridge/hyprland/paopao.lua` 的绝对路径）。该脚本会透传鼠标按键与滚轮事件，并绑定 `Alt+Shift+D` 用于暂停或恢复；若快捷键冲突，删除脚本末行即可。
+- **全局交互（可选）**：如需启用全局按键与滚轮交互，使用 Hyprland Lua 配置时将下方一行加入 `hyprland.lua`（tar请将路径替换为解压目录下 `linux-bridge/hyprland/paopao.lua` 的绝对路径）。该脚本会透传鼠标按键与滚轮事件，并绑定 `Alt+Shift+D` 用于暂停或恢复；若快捷键冲突，删除脚本末行即可。
 
 ```lua
 dofile("/usr/share/paopao-cursor/linux-bridge/hyprland/paopao.lua")
