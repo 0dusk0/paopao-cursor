@@ -1,6 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    #[cfg(target_os = "windows")]
+    {
+        // Select ANGLE before either WebView2 environment is created. The
+        // D3D11 compiler can take minutes to inline the SDF shader.
+        let key = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
+        let args = std::env::var(key).unwrap_or_default();
+        if !args.contains("--use-angle") {
+            std::env::set_var(key, format!("{args} --use-angle=vulkan"));
+        }
+    }
     #[cfg(target_os = "linux")]
     {
         if std::path::Path::new("/proc/driver/nvidia/version").exists()

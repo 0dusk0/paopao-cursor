@@ -133,10 +133,6 @@ function initTeam() {
 function initUI() {
   initTeam();
 
-  const brandCtx = $('#brand-canvas').getContext('2d');
-  const bp = restPose(); bp.yaw = -24 * DEG2RAD;
-  PaopaoRig.draw(brandCtx, bp, { paopao: 'dusk', width: 76, height: 76, x: 38, y: 52, scale: 1.12, groundShadow: false });
-
   const paopaoGrid = $('#quick-paopaos');
   for (const id of PAOPAO_LIST) {
     const info = PAOPAOS[id];
@@ -380,7 +376,7 @@ function renderSheetDrawer(paopaoId) {
   });
 }
 
-function drawThumbnails(cfg) {
+function* drawThumbnails(cfg) {
 
   const meCanvas = $('#me canvas');
   const meCtx = meCanvas.getContext('2d');
@@ -388,17 +384,18 @@ function drawThumbnails(cfg) {
   const ap = restPose(); ap.yaw = -24 * DEG2RAD;
   PaopaoRig.draw(meCtx, ap, { ...renderOptsFor(cfg.paopao, cfg), width: 104, height: 104, x: 52, y: 72, scale: 1.15, groundShadow: false });
 
-  $$('#quick-paopaos .paopao-card').forEach((card) => {
+  for (const card of $$('#quick-paopaos .paopao-card')) {
+    yield;
     const id = card.dataset.paopao;
-    card.classList.toggle('active', id === cfg.paopao);
     const c = card.querySelector('canvas');
     const ctx = c.getContext('2d');
     ctx.clearRect(0, 0, c.width, c.height);
     const p = restPose(); p.yaw = -30 * DEG2RAD;
     PaopaoRig.draw(ctx, p, { ...renderOptsFor(id, cfg), width: 112, height: 112, x: 56, y: 78, scale: 1.08, groundShadow: true });
-  });
+  }
 
-  $$('#moves .move-btn').forEach((btn) => {
+  for (const btn of $$('#moves .move-btn')) {
+    yield;
     const mv = QUICK_MOVES.find((m) => m.id === btn.dataset.clip);
     const c = btn.querySelector('canvas');
     const ctx = c.getContext('2d');
@@ -406,7 +403,14 @@ function drawThumbnails(cfg) {
     const p = CLIPS[mv.id].pose(mv.u, cfg.paopao);
     p.yaw = -32 * DEG2RAD;
     PaopaoRig.draw(ctx, p, { ...renderOptsFor(cfg.paopao, cfg), width: 160, height: 140, x: 80, y: 100, scale: 0.96, groundShadow: true, enableFx: true });
-  });
+  }
+}
+
+let pendingThumbnails;
+let thumbnailFrame;
+function paintThumbnail() {
+  thumbnailFrame = null;
+  if (!pendingThumbnails.next().done) thumbnailFrame = requestAnimationFrame(paintThumbnail);
 }
 
 function drawMarkPreviews() {
@@ -425,7 +429,7 @@ function drawMarkPreviews() {
 async function refreshBridgeCard() {
   const stripEl = $('#status-strip');
   const actionsEl = $('#bridge-actions');
-  stripEl.innerHTML = `<span class="badge ok">${PaopaoRig.backend === 'webgl-3d-sdf' ? 'WebGL 3D SDF' : 'CPU 3D SDF'}</span>`;
+  stripEl.innerHTML = `<span class="badge ok" id="render-backend">${PaopaoRig.backend === 'webgl-3d-sdf' ? 'WebGL 3D SDF' : 'CPU 3D SDF'}</span><span class="badge" id="overlay-fps" hidden></span>`;
   actionsEl.innerHTML = '';
 
   if (!store.isTauri) {
@@ -529,7 +533,11 @@ function syncUI(cfg) {
   $('#lbl-hotkey').textContent = cfg.hotkey || '未设置';
 
   audio.setConfig({ enabled: cfg.sound, volume: cfg.volume, paopao: cfg.paopao });
-  drawThumbnails(cfg);
+  for (const card of $$('#quick-paopaos .paopao-card')) {
+    card.classList.toggle('active', card.dataset.paopao === cfg.paopao);
+  }
+  pendingThumbnails = drawThumbnails(cfg);
+  if (thumbnailFrame == null) thumbnailFrame = requestAnimationFrame(paintThumbnail);
   if (activeDrawer === 'drawer-prefs') drawMarkPreviews();
   if (activeDrawer === 'drawer-sheet') renderSheetDrawer(cfg.paopao);
 }
@@ -585,6 +593,7 @@ function stageLoop(ts) {
 
     const box = Math.round(Math.min(pw, ph) * 0.72);
     PaopaoRig.draw(stageCtx, pose, {
+      live: true,
       ...renderOptsFor(cfg.paopao, cfg),
       width: box,
       height: box,
@@ -622,6 +631,7 @@ function stageLoop(ts) {
   if (cfg.sound) audio.syncLoop(out.state);
 
   for (const member of members.reverse()) PaopaoRig.draw(stageCtx, member.pose, {
+    live: true,
     ...renderOptsFor(member.paopao, cfg),
     width: box,
     height: box,
@@ -641,8 +651,23 @@ function stageLoop(ts) {
 
 initUI();
 syncViewerControls();
-store.on(syncUI);
-syncUI(store.now);
-store.listen('bridge_status', refreshBridgeCard);
-refreshBridgeCard();
-requestAnimationFrame(stageLoop);
+store.listen('overlay_fps', ({ fps, gpu }) => {
+  const badge = $('#overlay-fps');
+  if (!badge) return;
+  $('#render-backend').textContent = PaopaoRig.backend === 'webgl-3d-sdf' ? 'WebGL 3D SDF' : 'CPU 3D SDF';
+  badge.hidden = !fps;
+  badge.textContent = `桌面 ${gpu ? 'GPU' : 'CPU'} · ${fps} FPS`;
+});
+// Give WebView2 a paint before the first graphics context is created.
+requestAnimationFrame(() => requestAnimationFrame(() => {
+  store.on(syncUI);
+  syncUI(store.now);
+  store.listen('bridge_status', refreshBridgeCard);
+  refreshBridgeCard();
+  const bp = restPose();
+  bp.yaw = -24 * DEG2RAD;
+  PaopaoRig.draw($('#brand-canvas').getContext('2d'), bp, {
+    paopao: 'dusk', width: 76, height: 76, x: 38, y: 52, scale: 1.12, groundShadow: false,
+  });
+  requestAnimationFrame(stageLoop);
+}));

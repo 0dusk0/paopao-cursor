@@ -103,6 +103,26 @@ npm run web
 
 ### 3. 编译 Tauri v2 桌面端可执行文件或安装包
 
+#### Windows x64
+
+使用 Rust stable MSVC 工具链，安装 Visual Studio Build Tools 的「使用 C++ 的桌面开发」组件和 Windows SDK。运行时需要 Microsoft Edge WebView2 Runtime。在项目根目录打开 PowerShell：
+
+```powershell
+npm test
+cargo build --release --locked --manifest-path src-tauri/Cargo.toml
+.\src-tauri\target\release\paopao-cursor.exe
+```
+
+关闭控制面板后，泡泡继续运行，面板的 WebView2 资源会释放。左键点击托盘图标可以重新打开面板，右键菜单可退出。按 Alt+Shift+D 暂停或恢复。
+
+Windows 桌面版通过 WebView2 的 ANGLE Vulkan 后端加速 WebGL，避开 Direct3D 11 编译大型着色器时的长时间黑屏。面板缩略图逐帧加载。「运行状态」显示桌面悬浮窗每秒实际绘制的帧数和 GPU / CPU 模式。帧率上限可在偏好设置中调整。
+
+如果无法识别硬件 Vulkan 后端，程序会使用 CPU 渲染，并限制实时动画的内部渲染分辨率，导出图片仍保持原分辨率。运行中 WebGL 上下文丢失时会临时使用 CPU，收到恢复事件后重新建立 GPU 资源。
+
+悬浮窗覆盖 Windows 虚拟桌面，每半秒检查一次显示范围。更换显示器或调整缩放后，即使鼠标静止，也会重新计算位置。鼠标静止时降低采样频率，移动时由鼠标钩子唤醒。暂停或全屏自动隐藏后，动画淡出并停止请求新帧。
+
+#### 其他平台和通用打包命令
+
 仅编译本地发布二进制（位于 `src-tauri/target/release/paopao-cursor`）：
 
 ```bash

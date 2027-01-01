@@ -37,6 +37,7 @@ pub struct BridgeStatus {
 
 #[derive(Default)]
 pub struct BridgeShared {
+    #[cfg(target_os = "linux")]
     pub dbus_connected: AtomicBool,
     pub native_connected: AtomicBool,
     pub last_payload: Mutex<Option<PointerPayload>>,
@@ -269,9 +270,9 @@ fn write_and_enable_gnome_ext() -> Result<String, String> {
 
 #[cfg(target_os = "windows")]
 #[path = "win32_pointer.rs"]
-mod win32_pointer;
+pub(crate) mod win32_pointer;
 
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 fn spawn_sampler(
     app: AppHandle,
     shared: Arc<BridgeShared>,

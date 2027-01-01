@@ -53,7 +53,8 @@ test('first input restores saved dock, fullscreen, overview and pause release cu
   const cfg = { enabled: true, paopao: 'shu', behaviorMode: 'stationary',
     stationaryPos: { x: 1830, y: 980 }, mark: 'dot' };
   globalThis.localStorage = { getItem: () => JSON.stringify(cfg), setItem() {} };
-  globalThis.window = { innerWidth: 1920, innerHeight: 1080, __TAURI__: {
+  globalThis.window = { innerWidth: 1920, innerHeight: 1080,
+    addEventListener(k, f) { handlers[k] = f; }, __TAURI__: {
     event: { async listen(k, f) { handlers[k] = f; }, async emit() {} },
     core: { async invoke(k, p) { if (k === 'sync_runtime_flags') flags.push(p.enabled && !p.keepPointer); } },
   }};
@@ -77,9 +78,20 @@ test('first input restores saved dock, fullscreen, overview and pause release cu
   handlers.hotkey({});
   send({});
   assert.deepEqual(flags, [false, true, false, true, false, true, false]);
+  let now = performance.now() + 100;
+  for (let i = 0; i < 20 && tick; i++) {
+    const frame = tick;
+    tick = null;
+    frame(now += 50);
+  }
+  assert.equal(tick, null, 'pause stops scheduling frames after fade-out');
+  handlers.resize();
+  send({ wheel: 1 });
+  assert.equal(tick, null);
   handlers.hotkey({});
+  assert.equal(typeof tick, 'function');
   PaopaoRig.draw.mock.mockImplementation(() => { throw new Error('render failed'); });
-  assert.throws(() => tick(performance.now() + 150), /render failed/);
+  assert.throws(() => tick(now + 100), /render failed/);
   send({});
   assert.deepEqual(flags.slice(-2), [true, false]);
   assert.equal(pet.style.opacity, '0');

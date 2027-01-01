@@ -11,12 +11,14 @@ use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::window::Color;
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 use tauri::{PhysicalPosition, PhysicalSize};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
 struct AppRuntimeState {
     bridge: Arc<BridgeShared>,
+    #[cfg(target_os = "windows")]
+    opening_dashboard: std::sync::atomic::AtomicBool,
 }
 
 #[tauri::command]
@@ -55,7 +57,32 @@ fn show_dashboard(app: &AppHandle) {
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
+    } else {
+        #[cfg(target_os = "windows")]
+        reopen_dashboard(app);
     }
+}
+
+#[cfg(target_os = "windows")]
+fn reopen_dashboard(app: &AppHandle) {
+    use std::sync::atomic::Ordering;
+    let state = app.state::<AppRuntimeState>();
+    if state.opening_dashboard.swap(true, Ordering::AcqRel) {
+        return;
+    }
+
+    // WebView2 creation can deadlock inside the Windows tray event handler.
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Some(config) = app.config().app.windows.iter().find(|w| w.label == "dashboard") {
+            let result = tauri::WebviewWindowBuilder::from_config(&app, config)
+                .and_then(|builder| builder.build());
+            if let Err(error) = result {
+                eprintln!("[paopao] Failed to reopen dashboard: {error}");
+            }
+        }
+        app.state::<AppRuntimeState>().opening_dashboard.store(false, Ordering::Release);
+    });
 }
 
 #[cfg(target_os = "linux")]
@@ -251,57 +278,34 @@ fn setup_overlay_native(overlay: &tauri::WebviewWindow) {
 
 #[cfg(target_os = "windows")]
 fn setup_overlay_native(overlay: &tauri::WebviewWindow) {
-    use std::ffi::c_void;
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-    #[link(name = "user32")]
-    extern "system" {
-        fn GetSystemMetrics(n_index: i32) -> i32;
-        fn GetWindowLongPtrW(hwnd: *mut c_void, n_index: i32) -> isize;
-        fn SetWindowLongPtrW(hwnd: *mut c_void, n_index: i32, dw_new_long: isize) -> isize;
-        fn SetWindowPos(
-            hwnd: *mut c_void,
-            hwnd_insert_after: *mut c_void,
-            x: i32,
-            y: i32,
-            cx: i32,
-            cy: i32,
-            u_flags: u32,
-        ) -> i32;
-    }
-
-    let (vx, vy, vw, vh) = unsafe {
-        let x = GetSystemMetrics(76);
-        let y = GetSystemMetrics(77);
-        let w = GetSystemMetrics(78).max(GetSystemMetrics(0)).max(1);
-        let h = GetSystemMetrics(79).max(GetSystemMetrics(1)).max(1);
-        (x, y, w, h)
-    };
-
-    let _ = overlay.set_position(PhysicalPosition::new(vx, vy));
-    let _ = overlay.set_size(PhysicalSize::new(vw as u32, vh as u32));
-    let _ = overlay.set_always_on_top(true);
+    let _ = overlay.set_focusable(false);
     let _ = overlay.set_ignore_cursor_events(true);
 
     if let Ok(hwnd) = overlay.hwnd() {
-        let raw = hwnd.0 as *mut c_void;
+        let hwnd = hwnd.0;
+        let (x, y, width, height) = pointer::win32_pointer::virtual_screen();
         unsafe {
-            let ex = GetWindowLongPtrW(raw, -20);
-            let next = ex | 0x00000080 | 0x08000000;
-            SetWindowLongPtrW(raw, -20, next);
-            SetWindowPos(
-                raw,
-                (-1isize) as *mut c_void,
-                vx,
-                vy,
-                vw,
-                vh,
-                0x0010 | 0x0020 | 0x0040,
-            );
+            SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE);
         }
+        let _ = overlay.show();
+        unsafe {
+            // Tao reapplies its styles when showing the window. Add TOOLWINDOW afterward.
+            let styles = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            SetWindowLongW(hwnd, GWL_EXSTYLE, styles | WS_EX_TOOLWINDOW as i32);
+            SetWindowPos(
+                hwnd, std::ptr::null_mut(), 0, 0, 0, 0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+            );
+            // Keep the full-desktop pet layer out of the Windows capture compositor.
+            if SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) == 0 {
+                eprintln!("[paopao] Capture exclusion: {}", std::io::Error::last_os_error());
+            }
+        }
+    } else {
+        let _ = overlay.show();
     }
-    let _ = overlay.show();
-    let _ = overlay.set_always_on_top(true);
-    let _ = overlay.set_ignore_cursor_events(true);
 }
 
 #[cfg(target_os = "macos")]
@@ -435,7 +439,11 @@ pub fn run() {
     let bridge_for_setup = bridge.clone();
 
     tauri::Builder::default()
-        .manage(AppRuntimeState { bridge })
+        .manage(AppRuntimeState {
+            bridge,
+            #[cfg(target_os = "windows")]
+            opening_dashboard: Default::default(),
+        })
         .invoke_handler(tauri::generate_handler![
             sync_runtime_flags,
             overlay_ready,
@@ -455,8 +463,13 @@ pub fn run() {
         .on_window_event(|window, event| {
             if window.label() == "dashboard" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
+                    let has_tray = window.app_handle().tray_by_id("paopao-tray").is_some();
+                    // On Windows, closing releases the dashboard's WebView2 resources.
+                    if cfg!(target_os = "windows") && has_tray {
+                        return;
+                    }
                     api.prevent_close();
-                    if window.app_handle().tray_by_id("paopao-tray").is_some() {
+                    if has_tray {
                         let _ = window.hide();
                     } else {
                         window.app_handle().exit(0);

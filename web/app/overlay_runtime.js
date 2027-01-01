@@ -1,5 +1,6 @@
 import { PaopaoTeam } from '../engine/paopao_team.js';
 import { createFrameGate } from './frame_gate.js';
+import { updatePointerPosition } from './pointer_position.js';
 import { PaopaoRig } from '../engine/paopao_rig.js';
 import { PaopaoController } from '../engine/paopao_controller.js';
 import { PaopaoAudioEngine } from '../engine/audio_engine.js';
@@ -60,6 +61,17 @@ let lastFrameMs = performance.now();
 const shouldRender = createFrameGate();
 let gotFirstInput = false;
 let renderFailed = false;
+let suspended = false;
+function isHidden(cfg) {
+  return !cfg.enabled || input.covered || (cfg.hideInFullscreen && input.fullscreen);
+}
+
+function resumeIfVisible(cfg) {
+  if (!suspended || isHidden(cfg)) return;
+  suspended = false;
+  lastFrameMs = performance.now();
+  requestAnimationFrame(tick);
+}
 let lastFlags = '';
 function syncCursor(cfg) {
   if (!isTauri) return;
@@ -78,6 +90,7 @@ function syncCursor(cfg) {
 let lastMarkKey = '';
 
 function syncSettingsToRuntime(cfg) {
+  resumeIfVisible(cfg);
   audio.setConfig({ enabled: cfg.sound, volume: cfg.volume, paopao: cfg.paopao });
   restoreDock(cfg);
   syncCursor(cfg);
@@ -120,16 +133,15 @@ store.listen('dock', (p) => {
 
 
 if (isTauri) {
+  let lastPointer;
+  window.addEventListener('resize', () => {
+    if (lastPointer) updatePointerPosition(input, lastPointer, window);
+    restoreDock(store.now);
+  });
   Promise.resolve(store.listen('input', (p) => {
     if (!p) return;
-    if (p.width > 0 && p.height > 0 && window.innerWidth > 0 && window.innerHeight > 0) {
-      input.cursorX = ((p.x - (p.originX || 0)) / p.width) * window.innerWidth;
-      input.cursorY = ((p.y - (p.originY || 0)) / p.height) * window.innerHeight;
-    } else {
-      const dpr = p.dpr || window.devicePixelRatio || 1;
-      input.cursorX = p.x / dpr;
-      input.cursorY = p.y / dpr;
-    }
+    lastPointer = p;
+    updatePointerPosition(input, p, window);
     if (!gotFirstInput) {
       gotFirstInput = true;
       controller.reset(input.cursorX, input.cursorY);
@@ -140,6 +152,7 @@ if (isTauri) {
     input.covered = !!p.covered;
     input.busy = !!p.busy;
     syncCursor(store.now);
+    resumeIfVisible(store.now);
 
     const btns = p.buttons | 0;
     const leftDown = (btns & 1) !== 0;
@@ -149,6 +162,10 @@ if (isTauri) {
     const prevMid = (prevButtons & 2) !== 0;
     const prevRight = (prevButtons & 4) !== 0;
     input.leftDown = leftDown;
+    if (suspended) {
+      prevButtons = btns;
+      return;
+    }
     if (leftDown && !prevLeft) { input.leftClicked = true; lastClickMs = performance.now(); }
     if (midDown && !prevMid) { input.middleClicked = true; lastClickMs = performance.now(); }
     if (rightDown && !prevRight) { input.rightClicked = true; lastClickMs = performance.now(); }
@@ -228,7 +245,7 @@ function drawClickMark(nowMs, cfg, visible) {
 function tick(nowMs) {
   try {
     renderFrame(nowMs);
-    requestAnimationFrame(tick);
+    if (!suspended) requestAnimationFrame(tick);
   } catch (error) {
     renderFailed = true;
     syncCursor(store.now);
@@ -239,6 +256,27 @@ function tick(nowMs) {
   }
 }
 
+let sampleStart = 0;
+let frameCount = 0;
+function reportFrameRate(nowMs, visible) {
+  if (!isTauri) return;
+  if (!visible) {
+    if (sampleStart) store.emit('overlay_fps', { fps: 0 });
+    sampleStart = frameCount = 0;
+    return;
+  }
+  if (!sampleStart) { sampleStart = nowMs; return; }
+  frameCount++;
+  const elapsed = nowMs - sampleStart;
+  if (elapsed < 1000) return;
+  store.emit('overlay_fps', {
+    fps: Math.round(frameCount * 1000 / elapsed),
+    gpu: PaopaoRig.backend === 'webgl-3d-sdf',
+  });
+  sampleStart = nowMs;
+  frameCount = 0;
+}
+
 function renderFrame(nowMs) {
   const cfg = store.now;
   if (!shouldRender(nowMs, cfg.fpsCap)) return;
@@ -246,7 +284,7 @@ function renderFrame(nowMs) {
   const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
   lastFrameMs = nowMs;
 
-  const hidden = !cfg.enabled || input.covered || (cfg.hideInFullscreen && input.fullscreen);
+  const hidden = isHidden(cfg);
   const normalOp = cfg.normalOpacityPct / 100;
   const textOp = input.textCursor ? (cfg.textOpacityPct / 100) : 1.0;
   const targetOp = hidden ? 0.0 : Math.min(normalOp, textOp);
@@ -255,6 +293,8 @@ function renderFrame(nowMs) {
   drawClickMark(nowMs, cfg, !hidden);
 
   if (curOpacity < 0.01) {
+    suspended = hidden;
+    reportFrameRate(nowMs, false);
     for (const canvas of canvases) canvas.style.opacity = '0';
     audio.syncLoop('');
 
@@ -287,6 +327,7 @@ function renderFrame(nowMs) {
     canvases.push(canvas);
   }
   members.forEach((out, i) => drawMember(canvases[i], out, cfg, cssSize));
+  reportFrameRate(nowMs, true);
 }
 
 function drawMember(paopaoCanvas, out, cfg, cssSize) {
@@ -313,6 +354,7 @@ function drawMember(paopaoCanvas, out, cfg, cssSize) {
   paopaoCtx.setTransform(1, 0, 0, 1, 0, 0);
   paopaoCtx.clearRect(0, 0, pxSize, pxSize);
   PaopaoRig.draw(paopaoCtx, out.pose, {
+    live: true,
     paopao: out.paopao,
     width: pxSize,
     height: pxSize,

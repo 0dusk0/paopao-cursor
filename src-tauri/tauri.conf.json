@@ -15,6 +15,7 @@
         "label": "dashboard",
         "title": "龙泡泡指针 · Paopao Cursor",
         "url": "dashboard.html",
+        "backgroundColor": "#eaeaea",
         "width": 1080,
         "height": 700,
         "minWidth": 820,
