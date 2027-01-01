@@ -144,8 +144,17 @@ fn setup_overlay_native(overlay: &tauri::WebviewWindow) {
         }
     }
 
-    gtk_win.set_default_size(gw, gh);
-    gtk_win.set_size_request(gw, gh);
+    if pointer::hyprland::enabled() {
+        let shared = overlay.state::<AppRuntimeState>().bridge.clone();
+        if let Err(message) = pointer::hyprland::attach(&gtk_win, overlay.app_handle().clone(), shared.clone()) {
+            eprintln!("[paopao] {message}");
+            *shared.hypr_error.lock().unwrap() = message;
+            return; // Avoid mapping a full-screen tiled window without layer-shell.
+        }
+    } else {
+        gtk_win.set_default_size(gw, gh);
+        gtk_win.set_size_request(gw, gh);
+    }
     if gtk_win.display().backend().is_wayland() {
         gtk_win.connect_draw(|w, _| {
             if let Some(surface) = w.window() {

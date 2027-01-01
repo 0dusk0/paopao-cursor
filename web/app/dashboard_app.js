@@ -405,6 +405,7 @@ async function refreshBridgeCard() {
   try {
     const st = await store.invoke('get_bridge_status');
     stripEl.innerHTML += `<span class="badge ${st?.connected ? 'ok' : 'warn'}">${st?.backend || 'Linux'}: ${st?.connected ? '已连接' : '未连接'}</span>`;
+    if (st?.message) actionsEl.textContent = st.message;
     if (st?.canInstallGnomeExt) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -596,5 +597,6 @@ initUI();
 syncViewerControls();
 store.on(syncUI);
 syncUI(store.now);
+store.listen('bridge_status', refreshBridgeCard);
 refreshBridgeCard();
 requestAnimationFrame(stageLoop);

@@ -1,6 +1,6 @@
 {
   "name": "paopao-cursor",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "private": true,
   "type": "module",
   "description": "Paopao Cursor",
@@ -9,6 +9,7 @@
     "web": "node scripts/dev-server.mjs",
     "preview-sheet": "node scripts/generate-previews.mjs",
     "preview-gif": "node scripts/generate-gifs.mjs",
+    "package:arch": "node scripts/package-linux.mjs --arch",
     "package:linux": "node scripts/package-linux.mjs",
     "tauri:dev": "npx -y @tauri-apps/cli@2 dev --no-default-features",
     "tauri:build": "npx -y @tauri-apps/cli@2 build --features custom-protocol"

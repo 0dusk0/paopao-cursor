@@ -1,6 +1,6 @@
 # 龙泡泡指针 · Paopao Cursor
 
-支持 **夕泡泡（Dusk）**、**黍泡泡（Shu）**、**年泡泡（Nian）** 与 **祀泡泡（Si）** 四角色热切换的桌面伴侣应用，采用真 3D 透视解析 SDF 渲染与多活动模式，支持 Linux（GNOME Wayland / KDE Plasma 6 / X11）与浏览器。
+支持 **夕泡泡（Dusk）**、**黍泡泡（Shu）**、**年泡泡（Nian）** 与 **祀泡泡（Si）** 四角色热切换的桌面伴侣应用，采用真 3D 透视解析 SDF 渲染与多活动模式，支持 Linux（Hyprland / GNOME Wayland / KDE Plasma 6 / X11）与浏览器。
 
 ---
 
@@ -56,7 +56,7 @@
 | **Windows (x64 安装版)** | `PaopaoCursor-windows-x64-setup.exe` / `.msi` | 双击向导安装到系统 |
 | **Linux (x64 单文件)** | `PaopaoCursor-linux-x64.AppImage` | 赋予可执行权限（`chmod +x`）后直接运行 |
 | **Linux (Ubuntu / Debian)** | `PaopaoCursor-linux-x64.deb` | `sudo apt install ./PaopaoCursor-linux-x64.deb` |
-| **Linux ** | `PaopaoCursor-linux-x64-portable.tar.gz` | 解压后运行 `./PaopaoCursor`（内含 GNOME/KDE Wayland 扩展） |
+| **Linux 便携版** | `PaopaoCursor-linux-x64-portable.tar.gz` | 解压后运行 `./PaopaoCursor`（内含 Hyprland、GNOME 和 KDE 桥接脚本） |
 | **macOS (Apple Silicon / Intel)** | `PaopaoCursor-macos-aarch64.dmg` / `x64.dmg` | 挂载后拖入 Applications 即可运行 |
 
 
@@ -121,7 +121,28 @@ npm run preview-sheet
 
 输出产物位于 `docs/grid_{dusk,shu,nian,si}.gif`、`docs/preview_{dusk,shu,nian,si}.png` 以及 `src-tauri/icons/`。
 
-### 5. Linux Wayland 桌面桥接（可选）
+### 5. Linux Wayland 桌面桥接
+
+#### Arch Linux 与 Hyprland
+
+在 Hyprland 会话的终端内运行。用本地打包命令生成的安装包可直接安装，以下命令从项目根目录执行。
+
+```bash
+sudo pacman -U dist/paopao-cursor-1.0.7-1-x86_64.pkg.tar.zst
+paopao-cursor
+```
+
+也可以在 Arch 上从源码构建。安装 `base-devel rust webkit2gtk-4.1 gtk3 gtk-layer-shell libayatana-appindicator nodejs npm` 后，运行 `(cd src-tauri && cargo build --release --locked)`，再运行 `npm run package:arch`。便携包同样需要 GTK3、WebKitGTK 4.1、gtk-layer-shell 和 libayatana-appindicator。
+
+- 程序通过 [Hyprland IPC](https://wiki.hypr.land/ipc/) 读取光标位置和活动工作区的全屏状态。悬浮层使用 GTK3 layer-shell，命名空间为 `paopao-cursor`，无需窗口规则。控制面板应显示「Hyprland IPC 已连接」。保留系统指针，不需要 root 或 input 组权限。
+- 若控制面板没有连接，确认当前终端继承了 `HYPRLAND_INSTANCE_SIGNATURE`、`WAYLAND_DISPLAY` 和 `XDG_RUNTIME_DIR`。如果设置过 `GDK_BACKEND=x11`，可用 `GDK_BACKEND=wayland paopao-cursor` 启动。
+- 全局按键和滚轮互动为可选项。使用 Hyprland Lua 配置时，将下面一行加入 `hyprland.lua`。便携版请把路径改为解压目录下的 `linux-bridge/hyprland/paopao.lua` 绝对路径。绑定透传鼠标按键和滚轮，并提供 Alt+Shift+D 暂停或恢复。若快捷键冲突可删掉脚本末行。
+
+```lua
+dofile("/usr/share/paopao-cursor/linux-bridge/hyprland/paopao.lua")
+```
+
+#### GNOME、KDE 和其他平台
 
 * **GNOME Shell 45–51**：在桌面端控制面板点击「安装 GNOME 扩展」，或手动复制 `linux-bridge/gnome-extension/` 至 `~/.local/share/gnome-shell/extensions/paopao-cursor@local` 后执行 `gnome-extensions enable paopao-cursor@local`（Wayland 首次安装后注销重登生效）。
 * **KDE Plasma 6** 启动时自动载入位置脚本。X11 和 XWayland 能提供的鼠标按键会合并进位置数据。在原生 Wayland 窗口上需要额外启用 [KWin 按键插件](linux-bridge/kwin/buttons/README.md) 才能完整响应按键。

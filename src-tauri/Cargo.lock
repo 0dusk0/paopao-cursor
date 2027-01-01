@@ -2074,12 +2074,13 @@ dependencies = [
 
 [[package]]
 name = "paopao-cursor"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "cairo-rs",
  "gdk",
  "glib",
  "gtk",
+ "libloading",
  "serde",
  "serde_json",
  "tauri",

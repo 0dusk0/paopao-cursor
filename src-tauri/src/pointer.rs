@@ -1,3 +1,7 @@
+#[cfg(target_os = "linux")]
+#[path = "hyprland.rs"]
+pub mod hyprland;
+
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -38,6 +42,8 @@ pub struct BridgeShared {
     pub last_payload: Mutex<Option<PointerPayload>>,
     #[cfg(target_os = "linux")]
     pub kde: Mutex<KdeButtons>,
+    #[cfg(target_os = "linux")]
+    pub hypr_error: Mutex<String>,
     #[cfg(target_os = "linux")]
     pub flags: tokio::sync::watch::Sender<crate::gnome::Desired>,
 }
@@ -296,6 +302,10 @@ mod macos_pointer;
 pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
     #[cfg(target_os = "linux")]
     {
+        if hyprland::enabled() {
+            // Never overwrite compositor coordinates with stale XWayland data.
+            return;
+        }
         let app_dbus = app.clone();
         let shared_dbus = shared.clone();
         tauri::async_runtime::spawn(async move {
@@ -488,6 +498,16 @@ pub fn get_status(shared: &BridgeShared) -> BridgeStatus {
         let is_gnome = desktop.to_ascii_lowercase().contains("gnome");
         let dbus_ok = shared.dbus_connected.load(Ordering::Relaxed);
         let native_ok = shared.native_connected.load(Ordering::Relaxed);
+
+        if hyprland::enabled() {
+            return BridgeStatus {
+                backend: "Hyprland IPC".into(),
+                connected: native_ok,
+                can_install_gnome_ext: false,
+                extension_installed: false,
+                message: shared.hypr_error.lock().unwrap().clone(),
+            };
+        }
 
         let ext_dir = std::env::var("HOME").ok().map(|h| {
             std::path::PathBuf::from(h)
