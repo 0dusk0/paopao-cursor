@@ -3,9 +3,16 @@ import { clamp, TAU } from './paopao_pose.js';
 
 // Find a free place on the ring around the previous follower. Prefer the
 // current bearing, but fold the line around obstacles and screen edges.
-function slot(anchor, members, input, bounds, gap, ctrl) {
-  const start = ctrl ? Math.atan2(ctrl.posY - anchor.y, ctrl.posX - anchor.x)
+function slot(anchor, members, input, bounds, gap, ctrl, trailPoint) {
+  let start = trailPoint ? Math.atan2(trailPoint.y - anchor.y, trailPoint.x - anchor.x)
+    : ctrl ? Math.atan2(ctrl.posY - anchor.y, ctrl.posX - anchor.x)
     : Math.atan2(anchor.y - input.cursorY, anchor.x - input.cursorX);
+  // Round a hairpin instead of steering straight through the preceding pet.
+  if (ctrl && trailPoint) {
+    const current = Math.atan2(ctrl.posY - anchor.y, ctrl.posX - anchor.x);
+    const delta = Math.atan2(Math.sin(start - current), Math.cos(start - current));
+    start = current + clamp(delta, -0.85, 0.85);
+  }
   let best, score = Infinity;
   for (let k = 0; k < 24; k++) {
     const angle = start + TAU * k / 24;
@@ -15,20 +22,112 @@ function slot(anchor, members, input, bounds, gap, ctrl) {
     for (const p of members) cost += Math.max(0, gap - Math.hypot(x - p.x, y - p.y));
     cost += Math.max(0, gap * 0.75 - Math.hypot(x - input.cursorX, y - input.cursorY));
     if (cost < score) { score = cost; best = { x, y }; }
-    if (score < 0.001) break;
+    if (k === 0 && cost < 0.001) break;
   }
   return best;
+}
+
+// Sample by distance, so pauses and frame rate changes leave the line intact.
+function trailSlots(trail, head, gap, count) {
+  const last = trail.at(-1);
+  if (!last || Math.hypot(head.x - last.x, head.y - last.y) >= gap / 24) {
+    trail.push({ x: head.x, y: head.y });
+  }
+  const points = [];
+  let from = head, remaining = gap;
+  for (let i = trail.length - 1; i >= 0; i--) {
+    const to = trail[i];
+    const dx = to.x - from.x, dy = to.y - from.y;
+    const length = Math.hypot(dx, dy);
+    while (remaining <= length) {
+      points.push({ x: from.x + dx * remaining / length, y: from.y + dy * remaining / length });
+      if (points.length === count) {
+        trail.splice(0, i);
+        return points;
+      }
+      remaining += gap;
+    }
+    remaining -= length;
+    from = to;
+  }
+  return points;
+}
+
+// Look ahead along the pointer's path before the leader reverses velocity.
+function passingSide(head, next, input, bounds, gap) {
+  const dx = input.cursorX - head.x, dy = input.cursorY - head.y;
+  const length = Math.hypot(dx, dy);
+  if (length < gap) return null;
+  const ux = dx / length, uy = dy / length;
+  const x = next.posX - head.x, y = next.posY - head.y;
+  const ahead = x * ux + y * uy, lateral = y * ux - x * uy;
+  if (ahead < 0 || ahead > length + gap || Math.abs(lateral) >= gap) return null;
+  const room = sign => {
+    const tx = head.x - sign * uy * gap, ty = head.y + sign * ux * gap;
+    return Math.min(tx - bounds.minX, bounds.maxX - tx, ty - bounds.minY, bounds.maxY - ty);
+  };
+  let sign = lateral < 0 ? -1 : 1;
+  if (room(sign) < 0 && room(-sign) > room(sign)) sign *= -1;
+  return { x: head.x - sign * uy * gap, y: head.y + sign * ux * gap };
+}
+
+// Resolve the whole line together. Moving one follower out of a collision
+// can close the gap on its other side, especially during a reversal.
+function separate(members, controllers, modes, head, bounds, gap, turn) {
+  const radii = controllers.map(c => gap * (0.5 + turn * (0.145 + 0.035 * Math.abs(Math.sin(c.facingYaw)))));
+  const movable = i => i > head && modes[i] === 'follow';
+  function push(i, nx, ny, distance) {
+    const p = members[i], ctrl = controllers[i];
+    ctrl.posX = p.x = clamp(p.x + nx * distance, bounds.minX, bounds.maxX);
+    ctrl.posY = p.y = clamp(p.y + ny * distance, bounds.minY, bounds.maxY);
+    if (distance < 0) return;
+    const inward = Math.min(0, ctrl.velX * nx + ctrl.velY * ny);
+    ctrl.velX -= inward * nx;
+    ctrl.velY -= inward * ny;
+  }
+  for (let pass = 0; pass < 16; pass++) {
+    let clear = true;
+    for (let i = members.length - 1; i > 0; i--) {
+      let adjacent = movable(i);
+      for (let j = i - 1; j >= 0; j--) {
+        if (!movable(i) && !movable(j)) continue;
+        const dx = members[i].x - members[j].x, dy = members[i].y - members[j].y;
+        const dist = Math.hypot(dx, dy);
+        // Limit how far a sharp bend can pull consecutive followers apart.
+        const linked = adjacent && modes[j] === 'follow';
+        if (linked) adjacent = false;
+        // Reserve the last passes for clearance when constraints conflict.
+        const clearance = radii[i] + radii[j];
+        const limit = linked && pass < 12 && dist > gap * 1.65 + 0.1 ? gap * 1.65 : clearance;
+        if (limit === clearance && dist >= clearance - 0.1) continue;
+        clear = false;
+        const nx = dist ? dx / dist : 0, ny = dist ? dy / dist : 1;
+        const correction = (limit - dist) / (movable(i) && movable(j) ? 2 : 1);
+        if (movable(i)) push(i, nx, ny, correction);
+        if (movable(j)) push(j, -nx, -ny, correction);
+      }
+    }
+    if (clear) break;
+  }
 }
 
 export class PaopaoTeam {
   constructor(leader) {
     this.controllers = [leader];
     this.modes = [];
+    this.trail = [];
+    this.turn = this.turnHold = 0;
+    this.restAnchor = null;
+    this.stillTime = 0;
   }
 
   update(dt, input, cfg) {
     const members = [];
-    const gap = cfg.boxSizePx * 0.65;
+    const gap = (cfg.boxSizePx || 204) * 0.72;
+    let headIndex = -1;
+    const slots = [];
+    const obstacles = [];
+    let points;
     this.controllers.length = this.modes.length = cfg.teamCount;
     for (let i = 0; i < cfg.teamCount; i++) {
       const pref = cfg.team[i];
@@ -41,24 +140,57 @@ export class PaopaoTeam {
         ctrl = this.controllers[i] = new PaopaoController(pos.x, pos.y, i);
       }
       if (mode !== this.modes[i]) {
+        this.restAnchor = null;
         ctrl.onBehaviorModeChanged(mode, cfg.bounds);
         this.modes[i] = mode;
       }
-      // Only chain consecutive followers. An independently roaming or parked
-      // teammate should not divert the next follower away from the pointer.
-      const chain = i && mode === 'follow' && this.modes[i - 1] === 'follow';
-      const target = chain ? { ...input, cursorX: anchor.x, cursorY: anchor.y } : input;
-      const out = ctrl.update(dt, target, {
-        ...cfg, paopao, behaviorMode: mode, action: pref.action,
-        followDistPx: chain ? gap : cfg.followDistPx,
+      const follows = mode === 'follow';
+      let teamTarget;
+      if (follows && slots.length) {
+        // Wait for a second follower so the single-pet path needs no history.
+        points ??= trailSlots(this.trail, slots[0], gap, cfg.teamCount - headIndex - 1);
+        const side = slots.length === 1 && passingSide(slots[0], ctrl, input, cfg.bounds, gap);
+        if (slots.length === 1) {
+          this.turnHold = side ? 0.65 : Math.max(0, this.turnHold - dt);
+          const active = this.turnHold > 0;
+          this.turn += (Number(active) - this.turn) * (1 - Math.exp(-dt * (active ? 22 : 6)));
+        }
+        // A folded trail can request an occupied slot forever. Once the
+        // leader rests, keep the collision-resolved formation instead.
+        if (this.stillTime > 0.85 && this.turn < 0.04) {
+          teamTarget = { x: ctrl.posX, y: ctrl.posY };
+          ctrl.velX = ctrl.velY = 0;
+        } else teamTarget = slot(slots.at(-1), obstacles, input, cfg.bounds, gap, ctrl, side || points[slots.length - 1]);
+        slots.push(teamTarget);
+      }
+      const out = ctrl.update(dt, input, {
+        ...cfg, paopao, behaviorMode: mode, action: pref.action, teamTarget,
       });
-      if (i && mode !== 'stationary' && members.some(p => Math.hypot(p.x - out.x, p.y - out.y) < gap * 0.86)) {
+      if (follows && !slots.length) {
+        headIndex = i;
+        if (this.headIndex !== i) this.trail.length = 0;
+        const rest = this.restAnchor;
+        if (!rest || rest.gap !== gap || rest.count !== cfg.teamCount ||
+            Math.hypot(out.x - rest.x, out.y - rest.y) > 0.75) {
+          this.restAnchor = { x: out.x, y: out.y, gap, count: cfg.teamCount };
+          this.stillTime = 0;
+        } else this.stillTime += dt;
+        slots.push(out);
+      }
+      if (!teamTarget && i && mode !== 'stationary' && members.some(p => Math.hypot(p.x - out.x, p.y - out.y) < gap * 0.86)) {
         const free = slot(anchor, members, input, cfg.bounds, gap, ctrl);
         const blend = 1 - Math.exp(-dt * 14);
         ctrl.posX = out.x += (free.x - out.x) * blend;
         ctrl.posY = out.y += (free.y - out.y) * blend;
       }
+      obstacles.push(teamTarget ?? out);
       members.push({ ...out, paopao });
+    }
+    if (slots.length > 1) separate(members, this.controllers, this.modes, headIndex, cfg.bounds, gap, this.turn);
+    this.headIndex = headIndex;
+    if (slots.length < 2) {
+      this.trail.length = 0;
+      this.turn = this.turnHold = 0;
     }
     return members;
   }

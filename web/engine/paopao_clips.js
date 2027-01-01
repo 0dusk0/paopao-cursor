@@ -52,6 +52,19 @@ export function evalIdle(t, eyeOpen = 1, paopao = 'dusk') {
     p.charmSwingX = 0.055 * Math.sin(t * 0.95 - 0.7);
     p.charmSwingZ = 0.04 * Math.sin(t * 1.5 - 0.6);
     p.charmTwist = 0.06 * Math.sin(t * 1.1);
+  } else if (paopao === 'ling') {
+    const breath = Math.sin(t * 2.0);
+    p.pitch = 0.025 + 0.018 * Math.sin(t * 1.15);
+    p.roll = 0.036 * Math.sin(t * 1.15);
+    p.squashY = 1.0 + 0.032 * breath;
+    p.stretchXZ = 1.0 - 0.018 * breath;
+    p.swayYaw = 0.032 * Math.sin(t * 1.15 - 0.5);
+    p.tailWag = 0.18 * Math.sin(t * 1.75) + 0.04 * Math.sin(t * 0.85);
+    p.tailLift = 0.09 + 0.05 * Math.sin(t * 2.0 - 0.5);
+    p.hornWiggle = 0.026 * Math.sin(t * 1.35);
+    p.charmSwingX = 0.09 * Math.sin(t * 1.75 - 0.65);
+    p.charmSwingZ = 0.07 * Math.sin(t * 2.0 - 0.75);
+    p.charmTwist = 0.08 * Math.sin(t * 1.4);
   } else {
     const breath = Math.sin(t * 2.2);
     p.squashY = 1.0 + 0.032 * breath;
@@ -78,17 +91,18 @@ export function evalWalkPhase(phase, t, speed01 = 0.65, amp = 1.0, paopao = 'dus
   const nian = paopao === 'nian';
   const si = paopao === 'si';
   const dusk = paopao === 'dusk';
+  const ling = paopao === 'ling';
 
   const rise = s * s;
   p.walkGrounding = 1;
+  if (ling) p.swayYaw = 0.065 * Math.sin(phase - 0.34) * a;
   if (si) p.swayYaw = 0.14 * Math.sin(phase - 0.48) * a;
-  p.roll = (si ? 0.105 : nian ? 0.062 : dusk ? 0.048 : 0.052) * s * a;
+  p.roll = (si ? 0.105 : ling ? 0.068 : nian ? 0.062 : dusk ? 0.048 : 0.052) * s * a;
   p.bounceY = (si ? 0.035 : nian ? 0.030 : 0.024) * lerp(0.65, 1, speed01) * rise * a;
   p.pitch = -(si ? 0.044 : nian ? 0.040 : 0.030) * (1 - 0.45 * rise) * a;
   p.squashY = 1.0 + (si ? 0.092 : nian ? 0.072 : 0.058) * (rise - 0.5) * a;
   p.stretchXZ = 1.0 - 0.5 * (p.squashY - 1);
 
-  // +Z faces forward. Swing each diagonal from rear to front and ease into contact.
   const stepZ = (si ? 0.075 : nian ? 0.079 : 0.074) * lerp(0.78, 1, speed01) * a;
   const lift = (si ? 0.080 : nian ? 0.072 : 0.065) * rise * a;
   p.footFL = [0, s > 0 ? lift : 0, -c * stepZ];
@@ -96,13 +110,14 @@ export function evalWalkPhase(phase, t, speed01 = 0.65, amp = 1.0, paopao = 'dus
   p.footFR = [0, s < 0 ? lift : 0,  c * stepZ];
   p.footBL = [0, s < 0 ? lift : 0,  c * stepZ];
 
-  p.tailWag = (si ? -0.50 : nian ? -0.42 : dusk ? -0.34 : -0.32) * Math.sin(phase - 0.65) * lerp(0.35, 1.0, a);
-  p.tailLift = ((si ? 0.21 : nian ? 0.16 : dusk ? 0.11 : 0.08) + (si ? 0.11 : nian ? 0.09 : 0.06) * Math.abs(s)) * a;
+  p.tailWag = (si ? -0.50 : nian ? -0.42 : ling ? -0.38 : dusk ? -0.34 : -0.32) * Math.sin(phase - 0.65) * lerp(0.35, 1.0, a);
+  p.tailLift = ((si ? 0.21 : nian ? 0.16 : ling ? 0.13 : dusk ? 0.11 : 0.08) + (si ? 0.11 : nian ? 0.09 : 0.06) * Math.abs(s)) * a;
   p.hornWiggle = (si ? 0.074 : nian ? 0.055 : 0.045) * s * a;
 
-  const lagS = Math.sin(phase - 0.85);
-  const lagC = Math.cos(phase - 0.85);
-  const charmK = si ? 1.24 : 1.0;
+  const lag = phase - (ling ? 1.36 : 0.85);
+  const lagS = Math.sin(lag);
+  const lagC = Math.cos(lag);
+  const charmK = si ? 1.24 : ling ? 0.86 : 1.0;
   p.charmSwingX = (0.14 + 0.12 * speed01) * lagS * a * charmK + 0.07 * a;
   p.charmSwingZ = (0.16 + 0.24 * speed01) * a * charmK + 0.10 * Math.abs(lagC) * a;
   p.charmTwist = 0.16 * lagS * a * charmK;
@@ -148,6 +163,14 @@ export function evalRun(t, paopao = 'dusk', phaseOverride = null) {
   p.charmTwist = 0.28 * Math.sin(ph * 0.5 - 0.5);
   p.beadJiggle = (si ? 0.032 : 0.026) * Math.abs(Math.cos(ph * 0.5 - 0.4));
 
+  if (paopao === 'ling') {
+    const stride = ph * 0.5;
+    p.tailLift = 0.14 + 0.08 * hopArc(stride - 0.35);
+    p.tailWag = 0.32 * Math.sin(stride - 0.65);
+    p.charmSwingX = 0.17 + 0.12 * Math.sin(stride - 1.35);
+    p.charmSwingZ = 0.46 + 0.12 * Math.sin(ph - 1.15);
+    p.charmTwist = 0.18 * Math.sin(stride - 1.60);
+  }
   p.expr = dusk ? FaceExpr.Default : FaceExpr.Happy;
   if (si) p.blush = 0.65;
   p.eyeOpen = 1.0;
@@ -252,11 +275,12 @@ export function evalSleep(t, paopao = 'dusk') {
   const nian = paopao === 'nian';
   const dusk = paopao === 'dusk';
   const si = paopao === 'si';
-  const breath = Math.sin(t * (nian ? 1.35 : dusk ? 1.30 : 1.45));
+  const ling = paopao === 'ling';
+  const breath = Math.sin(t * (nian ? 1.35 : dusk ? 1.30 : ling ? 1.25 : 1.45));
   p.squashY = 0.87 + 0.038 * breath;
   p.stretchXZ = 1.08 - 0.022 * breath;
   p.pitch = -0.04;
-  p.roll = (nian || dusk || si ? -0.082 : -0.070) + 0.015 * breath;
+  p.roll = (nian || dusk || si || ling ? -0.082 : -0.070) + 0.015 * breath;
   p.footFL = [-0.03, 0.025, -0.025];
   p.footFR = [ 0.03, 0.025, -0.025];
   p.footBL = [-0.02, 0.025,  0.025];
@@ -470,6 +494,7 @@ export function evalLongStretch(u, t, paopao = 'dusk') {
   const nian = paopao === 'nian';
   const dusk = paopao === 'dusk';
   const si = paopao === 'si';
+  const ling = paopao === 'ling';
   const antic = Math.sin(smoothstep(0.0, 0.12, u) * PI);
   const rise = smoothstep(0.08, 0.28, u);
   const fall = 1.0 - smoothstep(0.74, 0.94, u);
@@ -478,7 +503,7 @@ export function evalLongStretch(u, t, paopao = 'dusk') {
   const sway = Math.sin(t * (si ? 6.0 : 4.5)) * (si ? 0.105 : nian ? 0.075 : 0.06) * amt;
   p.stretchAmt = amt;
   p.roll = sway;
-  if (nian || dusk || si) {
+  if (nian || dusk || si || ling) {
     p.pitch = (si ? -0.06 : -0.085) * amt;
     p.eyeOpen = lerp(1.0, dusk ? 0.90 : 0.96, amt);
     p.tailLift = (si ? 0.22 : 0.14) * amt;
@@ -492,7 +517,7 @@ export function evalLongStretch(u, t, paopao = 'dusk') {
   p.beadJiggle = 0.025 * land;
   if (si) p.blush = 0.35;
   p.expr = FaceExpr.Default;
-  if (!nian && !dusk && !si) p.eyeOpen = 1.0;
+  if (!nian && !dusk && !si && !ling) p.eyeOpen = 1.0;
   p.fxSpark = smoothstep(0.14, 0.28, u) * (1.0 - smoothstep(0.28, 0.50, u));
   p.fxPhase = t;
   return p;

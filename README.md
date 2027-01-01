@@ -1,12 +1,18 @@
 # 龙泡泡指针 · Paopao Cursor
 
-**夕泡泡（Dusk）**、**黍泡泡（Shu）**、**年泡泡（Nian）** 、**祀泡泡（Si）**、**令泡泡（Ling v1.0.8+)** 角色切换和多泡泡跟随的桌面应用，采用真 3D 透视解析 SDF 渲染与多活动模式，支持 Linux（Hyprland / GNOME Wayland / KDE Plasma 6 / X11）和Windows。
+夕、黍、年、祀和令，五只龙泡泡可以单独行动，也能结队跟随鼠标。支持 Windows、macOS 和 Linux（Hyprland、GNOME Wayland、KDE Plasma 6、X11），也可在浏览器中预览。
+
+## v1.0.8 更新
+
+- **令泡泡加入队伍**。金环套在尾巴上，葫芦和流苏随步伐错开摆动。祀泡泡的金珠串恢复到右角根部，另一侧的吊牌保留摆动空间。
+- **队伍扩展到 5 只**。在「偏好设置 → 行为 → 泡泡队伍」中选择数量，队长也算一只。每只都能单独选择角色、活动模式和动作。
+- **快速折返时提前侧移**。转弯时队员拉开间距，停稳后保持队形，减少原地反复转头。
 
 ---
 
 ## 动态展示
 
-| 夕泡泡 · Dusk（默认） | 祀泡泡 · Si（v1.0.7+) |
+| 夕泡泡 · Dusk（默认） | 祀泡泡 · Si（v1.0.7 起） |
 | :---: | :---: |
 | ![夕泡泡动态九宫格](docs/grid_dusk.gif) | ![祀泡泡动态九宫格](docs/grid_si.gif) |
 
@@ -14,13 +20,20 @@
 | :---: | :---: |
 | ![黍泡泡动态九宫格](docs/grid_shu.gif) | ![年泡泡动态九宫格](docs/grid_nian.gif) |
 
+| 令泡泡 · Ling（v1.0.8 起） |
+| :---: |
+| ![令泡泡动态九宫格](docs/grid_ling.gif) |
+
+[下载五角色 GIF 合集](https://github.com/0dusk0/paopao-cursor/releases/download/v1.0.8/PaopaoCursor-1.0.8-gifs.zip)
+
 <details>
-<summary>展开查看四角色 12 宫格全角度高清静态图</summary>
+<summary>展开查看五角色 12 宫格全角度高清静态图</summary>
 
 * **夕泡泡（Dusk）**：![夕泡泡 12 宫格](docs/preview_dusk.png)
 * **祀泡泡（Si）**：![祀泡泡 12 宫格](docs/preview_si.png)
 * **黍泡泡（Shu）**：![黍泡泡 12 宫格](docs/preview_shu.png)
 * **年泡泡（Nian）**：![年泡泡 12 宫格](docs/preview_nian.png)
+* **令泡泡（Ling）**：![令泡泡 12 宫格](docs/preview_ling.png)
 
 </details>
 
@@ -39,14 +52,14 @@
   * **连续动量滚轮翻滚**：快速滚动鼠标滚轮或触控板惯性滚动时，相位连续平滑积分、双向柔和减速，彻底杜绝滚轮鬼畜。
 * **多活动模式与交互体验**
   * **三种活动模式**：跟随鼠标（36–340px 可调距离，根据朝向和角色大小自动留出光标空间）、自由散步（避让鼠标自主巡游打盹）、原地停驻（四角停靠，靠近可互动）；
-  * **完整 Dashboard 控制面板**：实时 3D 互动舞台、2×2 四角色卡片、6 个快捷演示卡、All States 17 动作逐帧预览器（8 方向转盘 + 变速）、自由染色（身体/角尾/瞳色）、12 宫格在线导出、精准点击热点标记与 WebAudio 真实 MP3 音效；
-  * **Linux 原生桌面透明悬浮（Tauri v2）**：全屏透明穿透置顶悬浮窗（`set_ignore_cursor_events(true)`）+ 原生系统托盘（支持一键切换四只龙泡泡与模式），附带适配 GNOME Shell 45–51 的 Wayland D-Bus 扩展 `linux-bridge/gnome-extension/` 与 KDE Plasma 6 KWin 脚本。
+  * **完整 Dashboard 控制面板**：实时 3D 互动舞台、五角色卡片、6 个快捷演示卡、All States 17 动作逐帧预览器（8 方向转盘 + 变速）、自由染色（身体/角尾/瞳色）、12 宫格在线导出、精准点击热点标记与 WebAudio 真实 MP3 音效；
+  * **Linux 原生桌面透明悬浮（Tauri v2）**：全屏透明穿透置顶悬浮窗（`set_ignore_cursor_events(true)`）+ 原生系统托盘（支持一键切换五只龙泡泡与模式），附带适配 GNOME Shell 45–51 的 Wayland D-Bus 扩展 `linux-bridge/gnome-extension/` 与 KDE Plasma 6 KWin 脚本。
 
 ---
 
 ## Releases 下载与安装
 
-前往 [GitHub Releases](https://github.com/0dusk0/paopao-cursor/releases) 直接下载对应平台开箱即用的tar或安装包：
+前往 [GitHub Releases](https://github.com/0dusk0/paopao-cursor/releases) 直接下载对应平台开箱即用的便携包或安装包：
 
 | 平台 | 发行文件 | 说明 |
 | :--- | :--- | :--- |
@@ -54,7 +67,7 @@
 | **Windows (x64 安装版)** | `PaopaoCursor-windows-x64-setup.exe` / `.msi` | 双击向导安装到系统 |
 | **Linux (x64 单文件)** | `PaopaoCursor-linux-x64.AppImage` | 赋予可执行权限（`chmod +x`）后直接运行 |
 | **Linux (Ubuntu / Debian)** | `PaopaoCursor-linux-x64.deb` | `sudo apt install ./PaopaoCursor-linux-x64.deb` |
-| **Linux taz** | `PaopaoCursor-linux-x64-portable.tar.gz` | 解压后运行 `./PaopaoCursor`（内含 Hyprland、GNOME 和 KDE 桥接脚本） |
+| **Linux 便携包** | `PaopaoCursor-linux-x64-portable.tar.gz` | 解压后运行 `./PaopaoCursor`（内含 Hyprland、GNOME 和 KDE 桥接脚本） |
 | **macOS (Apple Silicon / Intel)** | `PaopaoCursor-macos-aarch64.dmg` / `x64.dmg` | 挂载后拖入 Applications 即可运行 |
 
 
@@ -117,7 +130,7 @@ npm run preview-gif
 npm run preview-sheet
 ```
 
-输出产物位于 `docs/grid_{dusk,shu,nian,si}.gif`、`docs/preview_{dusk,shu,nian,si}.png` 以及 `src-tauri/icons/`。
+输出产物位于 `docs/grid_{dusk,shu,nian,si,ling}.gif`、`docs/preview_{dusk,shu,nian,si,ling}.png` 以及 `src-tauri/icons/`。
 
 ### 5. Linux 桌面桥接
 
@@ -126,15 +139,15 @@ npm run preview-sheet
 在 Hyprland 会话的终端内运行。用本地打包命令生成的安装包可直接安装，以下命令从项目根目录执行。
 
 ```bash
-sudo pacman -U dist/paopao-cursor-1.0.7-1-x86_64.pkg.tar.zst
+sudo pacman -U dist/paopao-cursor-1.0.8-1-x86_64.pkg.tar.zst
 paopao-cursor
 ```
 
-也支持在 Arch Linux 上从源码构建。安装依赖 `base-devel rust webkit2gtk-4.1 gtk3 gtk-layer-shell libayatana-appindicator nodejs npm` 后，依次运行 `(cd src-tauri && cargo build --release --locked)` 和 `npm run package:arch`。tar运行同样依赖 GTK3、WebKitGTK 4.1、`gtk-layer-shell` 和 `libayatana-appindicator`。
+也支持在 Arch Linux 上从源码构建。安装依赖 `base-devel rust webkit2gtk-4.1 gtk3 gtk-layer-shell libayatana-appindicator nodejs npm` 后，依次运行 `(cd src-tauri && cargo build --release --locked)` 和 `npm run package:arch`。便携包运行同样依赖 GTK3、WebKitGTK 4.1、`gtk-layer-shell` 和 `libayatana-appindicator`。
 
 - **运行机制**：通过 [Hyprland IPC](https://wiki.hypr.land/ipc/) 获取光标位置及当前工作区的全屏状态；悬浮层基于 GTK3 layer-shell 实现（命名空间为 `paopao-cursor`），无需配置窗口规则，也无需 `root` 或 `input` 组权限。
 - **连接排查**：若控制面板未连接，请确认当前终端已继承 `HYPRLAND_INSTANCE_SIGNATURE`、`WAYLAND_DISPLAY` 和 `XDG_RUNTIME_DIR` 环境变量。若环境中设置过 `GDK_BACKEND=x11`，请改用 `GDK_BACKEND=wayland paopao-cursor` 启动。
-- **全局交互（可选）**：如需启用全局按键与滚轮交互，使用 Hyprland Lua 配置时将下方一行加入 `hyprland.lua`（tar请将路径替换为解压目录下 `linux-bridge/hyprland/paopao.lua` 的绝对路径）。该脚本会透传鼠标按键与滚轮事件，并绑定 `Alt+Shift+D` 用于暂停或恢复；若快捷键冲突，删除脚本末行即可。
+- **全局交互（可选）**：如需启用全局按键与滚轮交互，使用 Hyprland Lua 配置时将下方一行加入 `hyprland.lua`（便携包请将路径替换为解压目录下 `linux-bridge/hyprland/paopao.lua` 的绝对路径）。该脚本会透传鼠标按键与滚轮事件，并绑定 `Alt+Shift+D` 用于暂停或恢复；若快捷键冲突，删除脚本末行即可。
 
 ```lua
 dofile("/usr/share/paopao-cursor/linux-bridge/hyprland/paopao.lua")
@@ -148,7 +161,6 @@ dofile("/usr/share/paopao-cursor/linux-bridge/hyprland/paopao.lua")
 * **macOS** 若滚轮或 Option+Shift+D 无响应，请检查系统的输入监控权限。Windows、macOS 和 KDE Wayland 上自定义标记保留原生指针。
 
 ### 6. 回归测试
-/tag/v1.0.3
 ```bash
 npm test
 cd src-tauri
@@ -166,4 +178,4 @@ env -u WAYLAND_DISPLAY xvfb-run -a cargo test --locked -- --include-ignored
 
 * 桌面光标伴侣交互创意来源致敬 Bitan Paul（[@bitan_builds](https://x.com/bitan_builds)）的 *Cat Cursor* 概念，以及社区各开源原生实现带来的性能优化思路。
 * 年泡泡与黍泡泡造型及参考实现来源：[leaf0329/longpaopao-cursor](https://github.com/leaf0329/longpaopao-cursor)（`git@github.com:leaf0329/longpaopao-cursor.git`）。
-* 本项目为纯个人兴趣制作的**非商业同人开源小工具**，形象原型灵感源自《明日方舟》与《明日方舟：终末地》岁家龙泡泡（夕泡泡、黍泡泡、年泡泡、祀泡泡）相关设定，相关角色版权归原版权方所有；代码部分采用 MIT License 开源。
+* 本项目为纯个人兴趣制作的**非商业同人开源小工具**，形象原型灵感源自《明日方舟》与《明日方舟：终末地》岁家龙泡泡（夕泡泡、黍泡泡、年泡泡、祀泡泡、令泡泡）相关设定，相关角色版权归原版权方所有；代码部分采用 MIT License 开源。

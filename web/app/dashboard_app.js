@@ -102,7 +102,7 @@ function openDrawer(id) {
 }
 
 function initTeam() {
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < PAOPAO_LIST.length; i++) {
     const count = document.createElement('button');
     count.textContent = (i + 1) + ' 只';
     count.onclick = () => store.set({ teamCount: i + 1 });
@@ -490,7 +490,7 @@ function syncUI(cfg) {
   $('#dye-accent').value = custom.accent || info.accentSwatch;
   $('#dye-eye').value = custom.eye || info.eyeSwatch;
 
-  $('#team-count').textContent = cfg.teamCount + ' / 4';
+  $('#team-count').textContent = cfg.teamCount + ' / ' + PAOPAO_LIST.length;
   $$('#team-size button').forEach((b, i) => {
     b.classList.toggle('active', i + 1 === cfg.teamCount);
     b.setAttribute('aria-pressed', String(i + 1 === cfg.teamCount));

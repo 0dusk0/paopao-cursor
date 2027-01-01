@@ -31,7 +31,7 @@ export function deriveShadingTriad(hex, coolShadow = true) {
   return { base, lit, shad };
 }
 
-export const PAOPAO_LIST = ['dusk', 'shu', 'nian', 'si'];
+export const PAOPAO_LIST = ['dusk', 'shu', 'nian', 'si', 'ling'];
 
 export const PAOPAOS = Object.freeze({
   dusk: {
@@ -247,6 +247,55 @@ export const PAOPAOS = Object.freeze({
       inkDark:   hexToRgb01('#191D1B'),
       sticker:   hexToRgb01('#F6F6F3'),
       tongue:    hexToRgb01('#EE9288'),
+    },
+  },
+  ling: {
+    id: 'ling',
+    index: 4,
+    name: '令泡泡',
+    enName: 'Ling',
+    swatch: '#EBF4F8',
+    accentSwatch: '#5DA6EC',
+    eyeSwatch: '#C498F0',
+    markColor: '#5DA6EC',
+    voice: {
+      pitch: 0.96,
+      loud: ['meow1', 'meow2', 'meow3'],
+      soft: ['mew1', 'mew2'],
+      happy: 'purr',
+      sleep: 'sleep',
+      tap: 'pat',
+    },
+    palette: {
+      bodyBase:    hexToRgb01('#EBF4F8'),
+      bodyLit:     hexToRgb01('#FAFEFF'),
+      bodyShad:    hexToRgb01('#C4D9E6'),
+      accentBase:  hexToRgb01('#5DA6EC'),
+      accentLit:   hexToRgb01('#8EC6FA'),
+      accentShad:  hexToRgb01('#3472B8'),
+      accentSwirl: hexToRgb01('#22518E'),
+      gourdBase:   hexToRgb01('#DB9052'),
+      gourdLit:    hexToRgb01('#F4B67A'),
+      gourdShad:   hexToRgb01('#9E5C2A'),
+      cordBase:    hexToRgb01('#7E4D2B'),
+      cordLit:     hexToRgb01('#A86D42'),
+      cordShad:    hexToRgb01('#4E2C15'),
+      beadBase:    hexToRgb01('#6BB6F2'),
+      beadLit:     hexToRgb01('#A6D8FF'),
+      beadShad:    hexToRgb01('#387AC0'),
+      tasselBase:  hexToRgb01('#E6B53A'),
+      tasselLit:   hexToRgb01('#F8D868'),
+      tasselShad:  hexToRgb01('#B0801B'),
+      eyeTop:      hexToRgb01('#D2AAFA'),
+      eyeBot:      hexToRgb01('#B482E6'),
+      eyeFill:     hexToRgb01('#C498F0'),
+      browFill:    hexToRgb01('#6DAEEB'),
+      browEdge:    hexToRgb01('#3F79BA'),
+      outline:     hexToRgb01('#222428'),
+      inkDark:     hexToRgb01('#1A1C20'),
+      sticker:     hexToRgb01('#F6F6F3'),
+      tongue:      hexToRgb01('#EC8A7C'),
+      blush:       hexToRgb01('#F2A3A8'),
     },
   },
 });

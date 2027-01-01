@@ -310,9 +310,12 @@ float evalBead(vec3 q) {
   } else if (uPaopao == 2) {
     return sdEllipsoid(q - uBeadCenter, vec3(0.088, 0.082, 0.088));
   } else if (uPaopao == 3) {
-    float dRing = sdBeadRing9(mulT3(uRightBeadBasis, q - uRightBeadCenter), 0.220, 0.068);
+    vec3 pb = mulT3(uRightBeadBasis, q - uRightBeadCenter);
+    float dRing = min(sdBeadRing9(pb, 0.220, 0.068), sdTorusY(pb, 0.220, 0.012));
     float dBlue = sdEllipsoid(q - uBeadCenter, vec3(0.076, 0.076, 0.076));
     return min(dRing, dBlue);
+  } else if (uPaopao == 4) {
+    return sdEllipsoid(q - uBeadCenter, vec3(0.052, 0.050, 0.052));
   }
   return sdBeadRing13(mulT3(uRightBeadBasis, q - uRightBeadCenter), 0.182, 0.048);
 }
@@ -360,8 +363,33 @@ float evalTailSwirl(vec3 q) {
   return (1.0 - smoothstep(swLo, swHi, dSp)) * smoothstep(0.022, 0.048, sr) * (1.0 - smoothstep(0.125, 0.155, sr)) * sideVis;
 }
 
+float evalLingGourd(vec3 q) {
+  vec3 pt = mulT3(uLeftTagBasis, q - uLeftTagAnchor);
+  float dUp = sdEllipsoid(pt + vec3(0.0, 0.052, 0.0), vec3(0.072, 0.065, 0.072));
+  float dLo = sdEllipsoid(pt + vec3(0.0, 0.178, 0.0), vec3(0.104, 0.100, 0.104));
+  return smin(dUp, dLo, 0.026);
+}
+
+float evalLingTassel(vec3 q) {
+  vec3 mid = mix(uKnotA.xyz, uKnotB.xyz, 0.48) + vec3(0.0, -0.030, 0.018);
+  vec4 midC = vec4(mid, 0.028);
+  float dMain = smin(sdCap(q, uKnotA, midC), sdCap(q, midC, uKnotB), 0.022);
+  float dSplay = sdCap(q, vec4(mid + vec3(0.012, 0.008, -0.008), 0.022), vec4(uKnotB.xyz + vec3(0.032, 0.012, -0.014), 0.022));
+  return smin(dMain, dSplay, 0.018);
+}
+
 float evalCord(vec3 q) {
-  if (uPaopao == 2 || uPaopao == 3) return sdCap(q, uLinkCordA, uLinkCordB);
+  if (uPaopao == 4) {
+    float dLoop = sdTorusY(mulT3(uLeftCordBasis, q - uLeftCordCenter), 0.134, 0.038);
+    float dLink = sdCap(q, uLinkCordA, uLinkCordB);
+    vec3 pt = mulT3(uLeftTagBasis, q - uLeftTagAnchor);
+    float dWaist = sdTorusY(pt + vec3(0.0, 0.102, 0.0), 0.068, 0.019);
+    float dCork = sdEllipsoid(pt - vec3(0.0, 0.020, 0.0), vec3(0.024, 0.030, 0.024));
+    float dStub = sdEllipsoid(pt + vec3(0.0, 0.272, 0.0), vec3(0.015, 0.026, 0.015));
+    return min(min(dLoop, dLink), min(dWaist, min(dCork, dStub)));
+  }
+  if (uPaopao == 3) return min(sdCap(q, uKnotA, uKnotB), sdCap(q, uLinkCordA, uLinkCordB));
+  if (uPaopao == 2) return sdCap(q, uLinkCordA, uLinkCordB);
   if (uPaopao == 0) {
     float dLoop = sdTorusY(mulT3(uLeftCordBasis, q - uLeftCordCenter), 0.182, 0.025);
     return min(dLoop, sdCap(q, uLinkCordA, uLinkCordB));
@@ -370,6 +398,7 @@ float evalCord(vec3 q) {
 }
 
 float evalTag(vec3 q) {
+  if (uPaopao == 4) return min(evalLingGourd(q), evalLingTassel(q));
   vec3 pt = mulT3(uLeftTagBasis, q - uLeftTagAnchor);
   float halfY = (uPaopao == 0) ? 0.205 : ((uPaopao == 2) ? 0.188 : ((uPaopao == 3) ? 0.185 : 0.228));
   float halfZ = (uPaopao == 0) ? 0.072 : ((uPaopao == 2) ? 0.066 : ((uPaopao == 3) ? 0.068 : 0.070));
@@ -378,6 +407,7 @@ float evalTag(vec3 q) {
 }
 
 float evalTagEdge(vec3 q) {
+  if (uPaopao == 4) return (evalLingTassel(q) < evalLingGourd(q)) ? 1.0 : 0.0;
   vec3 pt = mulT3(uLeftTagBasis, q - uLeftTagAnchor);
   float halfY = (uPaopao == 0) ? 0.205 : ((uPaopao == 2) ? 0.188 : ((uPaopao == 3) ? 0.185 : 0.228));
   float halfZ = (uPaopao == 0) ? 0.072 : ((uPaopao == 2) ? 0.066 : ((uPaopao == 3) ? 0.068 : 0.070));
@@ -472,7 +502,7 @@ vec4 evalBodyAlbedo(vec3 pLocal, vec3 nLocal, float aaWorld, out float accentMas
         float ry = -bx * 0.292 + by * 0.956;
         bx = rx; by = ry;
       }
-      float rxR = uPaopao == 3 ? 0.098 : (uPaopao == 0 ? 0.105 : 0.122);
+      float rxR = uPaopao == 3 ? 0.098 : (uPaopao == 0 ? 0.105 : (uPaopao == 4 ? 0.112 : 0.122));
       float ryR = uPaopao == 3 ? 0.084 : (uPaopao == 0 ? 0.085 : 0.078);
       vec2 bp = vec2(bx / rxR, by / ryR);
       float dBrow = (length(bp) - 1.0) * 0.092;
@@ -485,53 +515,62 @@ vec4 evalBodyAlbedo(vec3 pLocal, vec3 nLocal, float aaWorld, out float accentMas
     }
 
     float ax = abs(fx);
-    float ex = abs(fx - lk.x) - ((uPaopao == 3) ? 0.43 : 0.45);
+    float fxL = fx - lk.x;
+    float ex = abs(fxL) - ((uPaopao == 3) ? 0.43 : 0.45);
     float ey = fy - lk.y;
 
     if (uExpr == 0) {
       float open01 = clamp(uEyeOpen, 0.0, 1.0);
-      float halfW = (uPaopao == 2) ? 0.186 : ((uPaopao == 3) ? 0.202 : 0.196);
-      float botCapCenterY = (uPaopao == 2) ? -0.190 : ((uPaopao == 0) ? -0.186 : -0.172);
-      float topOpenY = (uPaopao == 2) ? 0.182 : ((uPaopao == 3) ? 0.156 : ((uPaopao == 0) ? 0.148 : 0.135));
-      float curTopY = mix(-0.235, topOpenY, open01);
-      float lidSlope = (uPaopao == 2) ? (0.37 * open01) : ((uPaopao == 3) ? (0.21 * open01) : 0.0);
+      if (uPaopao == 4 && fxL < 0.0) {
+        float exW = fxL + 0.45;
+        float dWink = sdSeg2D(vec2(exW, ey), vec2(-0.172, -0.112), vec2(0.172, -0.068)) - 0.036;
+        float wa = (1.0 - smoothstep(-aa, aa, dWink)) * faceFade;
+        col = mix(col, uInkCol, wa);
+        inkMask = max(inkMask, wa);
+      } else {
+        float halfW = (uPaopao == 2) ? 0.186 : ((uPaopao == 3) ? 0.202 : ((uPaopao == 4) ? 0.200 : 0.196));
+        float botCapCenterY = (uPaopao == 2) ? -0.190 : ((uPaopao == 0) ? -0.186 : ((uPaopao == 4) ? -0.182 : -0.172));
+        float topOpenY = (uPaopao == 2) ? 0.182 : ((uPaopao == 3) ? 0.156 : ((uPaopao == 0) ? 0.148 : ((uPaopao == 4) ? 0.145 : 0.135)));
+        float curTopY = mix(-0.235, topOpenY, open01);
+        float lidSlope = (uPaopao == 2) ? (0.37 * open01) : ((uPaopao == 3) ? (0.21 * open01) : ((uPaopao == 4) ? (-0.11 * open01) : 0.0));
 
-      if (open01 > 0.08) {
-        float capTopPad = (uPaopao == 2) ? 0.12 : ((uPaopao == 3) ? 0.08 : 0.05);
-        float dCap = sdSeg2D(vec2(ex, ey), vec2(0.0, topOpenY + capTopPad), vec2(0.0, botCapCenterY)) - halfW;
-        float dClip = (ey - (curTopY + lidSlope * ex)) / sqrt(1.0 + lidSlope * lidSlope);
-        float dEyeShape = max(dCap, dClip);
-        float eyeFillA = (1.0 - smoothstep(-aa, aa, dEyeShape)) * faceFade;
-        float gT = clamp((ey - (botCapCenterY - halfW)) / max(topOpenY - (botCapCenterY - halfW), 0.1), 0.0, 1.0);
-        vec3 eyeCol = mix(uEyeColBot, uEyeColTop, gT);
-        col = mix(col, eyeCol, eyeFillA);
-        accentMask = max(accentMask, eyeFillA);
+        if (open01 > 0.08) {
+          float capTopPad = (uPaopao == 2) ? 0.12 : ((uPaopao == 3) ? 0.08 : 0.05);
+          float dCap = sdSeg2D(vec2(ex, ey), vec2(0.0, topOpenY + capTopPad), vec2(0.0, botCapCenterY)) - halfW;
+          float dClip = (ey - (curTopY + lidSlope * ex)) / sqrt(1.0 + lidSlope * lidSlope);
+          float dEyeShape = max(dCap, dClip);
+          float eyeFillA = (1.0 - smoothstep(-aa, aa, dEyeShape)) * faceFade;
+          float gT = clamp((ey - (botCapCenterY - halfW)) / max(topOpenY - (botCapCenterY - halfW), 0.1), 0.0, 1.0);
+          vec3 eyeCol = mix(uEyeColBot, uEyeColTop, gT);
+          col = mix(col, eyeCol, eyeFillA);
+          accentMask = max(accentMask, eyeFillA);
 
-        if (uPaopao == 3) {
-          float dHi = length(vec2(ex + 0.055, ey - (curTopY - 0.115))) - 0.042;
-          float dGlint = (abs(ex - 0.058) + abs(ey - (botCapCenterY - 0.035))) * 0.707 - 0.028;
-          float hiA = (1.0 - smoothstep(-aa * 0.7, aa * 0.7, dHi)) * eyeFillA * 0.48;
-          float glA = (1.0 - smoothstep(-aa * 0.7, aa * 0.7, dGlint)) * eyeFillA * 0.28;
-          col = mix(col, vec3(0.96, 0.995, 1.0), max(hiA, glA));
-        } else {
-          float dOut = abs(dEyeShape) - ((uPaopao == 0) ? 0.022 : 0.019);
-          float outA = (1.0 - smoothstep(-aa, aa, dOut)) * faceFade;
-          col = mix(col, uInkCol, outA);
-          inkMask = max(inkMask, outA);
+          if (uPaopao == 3) {
+            float dHi = length(vec2(ex + 0.055, ey - (curTopY - 0.115))) - 0.042;
+            float dGlint = (abs(ex - 0.058) + abs(ey - (botCapCenterY - 0.035))) * 0.707 - 0.028;
+            float hiA = (1.0 - smoothstep(-aa * 0.7, aa * 0.7, dHi)) * eyeFillA * 0.48;
+            float glA = (1.0 - smoothstep(-aa * 0.7, aa * 0.7, dGlint)) * eyeFillA * 0.28;
+            col = mix(col, vec3(0.96, 0.995, 1.0), max(hiA, glA));
+          } else {
+            float dOut = abs(dEyeShape) - ((uPaopao == 0 || uPaopao == 4) ? 0.021 : 0.019);
+            float outA = (1.0 - smoothstep(-aa, aa, dOut)) * faceFade;
+            col = mix(col, uInkCol, outA);
+            inkMask = max(inkMask, outA);
+          }
         }
-      }
 
-      float archAmt = (uPaopao == 2) ? mix(0.015, -0.008, open01)
-        : ((uPaopao == 3) ? mix(0.032, -0.008, open01)
-        : ((uPaopao == 0) ? mix(0.040, -0.010, open01) : mix(0.055, -0.028, open01)));
-      float arch = archAmt * (ex * ex) / (halfW * halfW);
-      float lidInW = halfW + ((uPaopao == 2) ? 0.030 : ((uPaopao == 3) ? 0.038 : mix(0.030, (uPaopao == 0) ? 0.068 : 0.055, open01)));
-      float lidOutW = halfW + ((uPaopao == 2) ? mix(0.035, 0.074, open01) : ((uPaopao == 3) ? mix(0.032, 0.058, open01) : mix(0.030, (uPaopao == 0) ? 0.072 : 0.055, open01)));
-      float lidThick = mix(0.032, (uPaopao == 0 || uPaopao == 3) ? 0.046 : 0.043, open01);
-      float dLid = sdSeg2D(vec2(ex, ey - arch), vec2(-lidInW, curTopY + 0.008 - lidSlope * lidInW), vec2(lidOutW, curTopY + 0.008 + lidSlope * lidOutW)) - lidThick;
-      float lidA = (1.0 - smoothstep(-aa, aa, dLid)) * faceFade;
-      col = mix(col, uInkCol, lidA);
-      inkMask = max(inkMask, lidA);
+        float archAmt = (uPaopao == 2) ? mix(0.015, -0.008, open01)
+          : ((uPaopao == 3) ? mix(0.032, -0.008, open01)
+          : ((uPaopao == 0 || uPaopao == 4) ? mix(0.040, -0.010, open01) : mix(0.055, -0.028, open01)));
+        float arch = archAmt * (ex * ex) / (halfW * halfW);
+        float lidInW = halfW + ((uPaopao == 2) ? 0.030 : ((uPaopao == 3) ? 0.038 : mix(0.030, (uPaopao == 0 || uPaopao == 4) ? 0.064 : 0.055, open01)));
+        float lidOutW = halfW + ((uPaopao == 2) ? mix(0.035, 0.074, open01) : ((uPaopao == 3) ? mix(0.032, 0.058, open01) : mix(0.030, (uPaopao == 0 || uPaopao == 4) ? 0.070 : 0.055, open01)));
+        float lidThick = mix(0.032, (uPaopao == 0 || uPaopao == 3 || uPaopao == 4) ? 0.047 : 0.043, open01);
+        float dLid = sdSeg2D(vec2(ex, ey - arch), vec2(-lidInW, curTopY + 0.008 - lidSlope * lidInW), vec2(lidOutW, curTopY + 0.008 + lidSlope * lidOutW)) - lidThick;
+        float lidA = (1.0 - smoothstep(-aa, aa, dLid)) * faceFade;
+        col = mix(col, uInkCol, lidA);
+        inkMask = max(inkMask, lidA);
+      }
     } else if (uExpr == 1) {
       float curve = 0.050 * (ex * ex) / (0.21 * 0.21);
       float dBar = sdSeg2D(vec2(ex, ey - curve), vec2(-0.23, -0.22), vec2(0.23, -0.22)) - 0.032;
@@ -612,6 +651,17 @@ vec4 evalBodyAlbedo(vec3 pLocal, vec3 nLocal, float aaWorld, out float accentMas
       col = mix(col, uInkCol, pa);
       inkMask = max(inkMask, pa);
     } else {
+      if (uPaopao == 4 && uExpr != 5) {
+        vec2 bp0 = vec2(fx + 0.155, fy + 0.285);
+        vec2 br = vec2(bp0.x * 0.900 - bp0.y * 0.436, bp0.x * 0.436 + bp0.y * 0.900);
+        float dBlep = (length(vec2(br.x / 0.066, br.y / 0.052)) - 1.0) * 0.054;
+        float ba = (1.0 - smoothstep(-aa, aa, dBlep)) * faceFade;
+        float bo = (1.0 - smoothstep(-aa, aa, abs(dBlep) - 0.018)) * faceFade;
+        col = mix(col, vec3(0.957, 0.549, 0.490), ba);
+        accentMask = max(accentMask, ba);
+        col = mix(col, uInkCol, bo);
+        inkMask = max(inkMask, bo);
+      }
       float dW = sdArc2D(vec2(ax, fy), vec2(0.088, -0.292), 0.088, -0.92 * PI, -0.10 * PI) - 0.022;
       float wa = (1.0 - smoothstep(-aa, aa, dW)) * faceFade;
       col = mix(col, uInkCol, wa);
@@ -706,7 +756,7 @@ vec4 evalBodyAlbedo(vec3 pLocal, vec3 nLocal, float aaWorld, out float accentMas
         accentMask = max(accentMask, max(fA, eA));
       }
     }
-  } else if (abs(nLocal.x) > 0.34) {
+  } else if (uPaopao == 1 && abs(nLocal.x) > 0.34) {
     float centerZ = mix(-0.15, 0.04, uLongAmt);
     float centerY = mix(0.46, 0.66, uLongAmt);
     float dz = q.z - centerZ, dy = q.y - centerY;
@@ -772,7 +822,7 @@ vec3 shadeHit(vec3 pLocal, vec3 nLocal, vec3 nCam, vec3 rdCam, vec3 rdLocal, int
       shad = base * vec3(0.855, 0.885, 0.915);
     }
   } else if (mat == 2) {
-    if (uPaopao == 0) {
+    if (uPaopao == 0 || uPaopao == 4) {
       float tipGlow = smoothstep(0.55, 0.95, clamp(aux, 0.0, 1.0)) * 0.22;
       base = mix(uAccentBase, uAccentLit, tipGlow);
       lit = uAccentLit;
@@ -819,6 +869,9 @@ vec3 shadeHit(vec3 pLocal, vec3 nLocal, vec3 nCam, vec3 rdCam, vec3 rdLocal, int
         base = vec3(0.404, 0.522, 0.776); lit = vec3(0.561, 0.663, 0.894); shad = vec3(0.267, 0.361, 0.588);
       }
       isGlossyBead = true;
+    } else if (uPaopao == 4) {
+      base = vec3(0.420, 0.714, 0.949); lit = vec3(0.651, 0.847, 1.000); shad = vec3(0.220, 0.478, 0.753);
+      isGlossyBead = true;
     } else {
       base = vec3(0.894, 0.925, 0.914); lit = vec3(1.0); shad = vec3(0.671, 0.741, 0.722);
       isGlossyBead = true;
@@ -827,6 +880,11 @@ vec3 shadeHit(vec3 pLocal, vec3 nLocal, vec3 nCam, vec3 rdCam, vec3 rdLocal, int
     if (uPaopao == 0) { base = vec3(0.816, 0.149, 0.141); lit = vec3(0.922, 0.275, 0.243); shad = vec3(0.549, 0.071, 0.071); }
     else if (uPaopao == 2) { base = vec3(0.471, 0.102, 0.094); lit = vec3(0.627, 0.157, 0.141); shad = uOutlineCol; }
     else if (uPaopao == 3) { base = vec3(0.404, 0.522, 0.776); lit = vec3(0.561, 0.663, 0.894); shad = vec3(0.267, 0.361, 0.588); }
+    else if (uPaopao == 4 && length(pLocal * uScaleInv.xyx - uLeftCordCenter) < 0.176) {
+      base = vec3(0.902, 0.710, 0.227); lit = vec3(0.973, 0.847, 0.408); shad = vec3(0.690, 0.502, 0.106);
+      isGlossyBead = true;
+    }
+    else if (uPaopao == 4) { base = vec3(0.494, 0.302, 0.169); lit = vec3(0.659, 0.427, 0.259); shad = vec3(0.306, 0.173, 0.082); }
     else { base = vec3(0.941, 0.953, 0.961); lit = vec3(1.0); shad = vec3(0.753, 0.796, 0.831); }
   } else if (mat == 8) {
     vec3 q = vec3(pLocal.x * uScaleInv.x, pLocal.y * uScaleInv.y, pLocal.z * uScaleInv.x);
@@ -882,6 +940,19 @@ vec3 shadeHit(vec3 pLocal, vec3 nLocal, vec3 nCam, vec3 rdCam, vec3 rdLocal, int
       lit  = mix(vec3(1.000, 0.957, 0.549), vec3(0.561, 0.663, 0.894), blueFrac);
       shad = mix(vec3(0.808, 0.671, 0.102), vec3(0.267, 0.361, 0.588), blueFrac);
       base = mix(base, uOutlineCol, (1.0 - smoothstep(0.0, splitW * 1.25, abs(py - 0.096))) * 0.78);
+    } else if (uPaopao == 4) {
+      if (aux < 0.5) {
+        float ang = (abs(pt.x) + abs(pt.z) < 1e-5) ? 0.0 : atan(pt.z, pt.x);
+        float rib = 0.5 + 0.5 * cos(ang * 6.0);
+        base = mix(vec3(0.859, 0.565, 0.322), vec3(0.957, 0.714, 0.478), rib * 0.14);
+        lit = vec3(0.957, 0.714, 0.478);
+        shad = vec3(0.620, 0.361, 0.165);
+      } else {
+        float strand = 0.5 + 0.5 * sin(pLocal.x * 88.0 + pLocal.z * 88.0);
+        base = mix(vec3(0.902, 0.710, 0.227), vec3(0.973, 0.847, 0.408), strand * 0.24);
+        lit = vec3(0.973, 0.847, 0.408);
+        shad = vec3(0.690, 0.502, 0.106);
+      }
     } else {
       float py = pt.y + 0.232;
       float hemW = max(0.009, aaWorld * 1.3);
@@ -930,7 +1001,7 @@ vec3 shadeHit(vec3 pLocal, vec3 nLocal, vec3 nCam, vec3 rdCam, vec3 rdLocal, int
   }
   c = mix(c, base, keepUnshaded);
 
-  if (mat == 8 && uPaopao != 0) {
+  if (mat == 8 && uPaopao != 0 && uPaopao != 4) {
     c = mix(c, uOutlineCol, (1.0 - smoothstep(0.0, max(0.010, aaWorld * 1.15), aux)) * ((uPaopao == 3) ? 0.78 : 0.62));
   }
 
@@ -1059,6 +1130,34 @@ vec4 evalTrail(vec2 cp) {
     c = mix(c, vec3(1.000, 0.957, 0.549), (1.0 - smoothstep(-aa, aa, dGold)) * invO * 0.96);
     c = mix(c, vec3(0.973, 0.882, 0.306), (1.0 - smoothstep(-aa, aa, dSparks)) * invO * 0.96);
     return vec4(c, outA * vis * 0.95);
+  }
+  if (uPaopao == 4) {
+    if (lx < -0.10 || lx > 1.06 * L + 0.08 || abs(ly) > 0.48) return vec4(0.0);
+    float ph = fxPhase * 15.5;
+    float w1 = 0.056 * sin(lx * 7.8 - ph);
+    float w2 = 0.032 * cos(lx * 11.4 - ph * 1.25);
+    float dBlue = sdTaperedSeg2D(vec2(lx, ly - w1), vec2(0.0, 0.0), vec2(0.96 * L, 0.02 + w2), 0.176, 0.022);
+    float dMist = sdTaperedSeg2D(vec2(lx, ly - w1 * 0.85), vec2(0.04, 0.042), vec2(0.82 * L, 0.05 + w2), 0.100, 0.015);
+    float dLav = sdTaperedSeg2D(vec2(lx, ly - w1 * 1.12), vec2(0.06, -0.048), vec2(0.72 * L, -0.04 - w2 * 0.7), 0.064, 0.010);
+    float dSparks = 1e5;
+    for (int i = 0; i < 4; i++) {
+      float fi = float(i);
+      float u = fract(fxPhase * 2.2 + fi * 0.25);
+      float sx = mix(0.40, 0.98, u) * L;
+      float sy = ((mod(fi, 2.0) > 0.5) ? 0.22 : -0.20) + 0.05 * sin(u * TAU + fi * 1.7);
+      float sr = mix(0.046, 0.016, u);
+      dSparks = min(dSparks, (abs(lx - sx) + abs(ly - sy)) * 0.707 - sr);
+    }
+    float dAll = min(dBlue, dSparks);
+    float stickPad = (uStickerBorder > 0.5) ? 0.028 : 0.012;
+    float outA = 1.0 - smoothstep(-aa, aa, dAll - stickPad);
+    if (outA <= 0.01) return vec4(0.0);
+    float invO = 1.0 / max(outA, 1e-4);
+    vec3 c = (uStickerBorder > 0.5) ? mix(uStickerCol, uAccentBase, (1.0 - smoothstep(-aa, aa, dAll)) * invO) : uAccentBase;
+    c = mix(c, uBodyLit, (1.0 - smoothstep(-aa, aa, dMist)) * invO * 0.90);
+    c = mix(c, uEyeColTop, (1.0 - smoothstep(-aa, aa, dLav)) * invO * 0.88);
+    c = mix(c, vec3(0.973, 0.847, 0.408), (1.0 - smoothstep(-aa, aa, dSparks)) * invO * 0.96);
+    return vec4(c, outA * vis * 0.94);
   }
   if (lx < 0.0 || lx > 0.98 * L || abs(ly) > 0.34) return vec4(0.0);
   float ty = ly - 0.055 * sin(lx * 7.5 - fxPhase * 14.0);
@@ -1255,6 +1354,51 @@ vec4 evalPillowBg(vec2 cp) {
     }
     return vec4(c, stickA);
   }
+  if (uPaopao == 4) {
+    vec2 q = vec2(p.x - 0.05, p.y + 0.02);
+    float dBelly = (length(vec2(q.x / 0.175, (q.y + 0.03) / 0.160)) - 1.0) * 0.160;
+    float dNeck = sdTaperedSeg2D(q, vec2(0.0, 0.10), vec2(0.0, 0.195), 0.095, 0.078);
+    float dRim = sdTaperedSeg2D(q, vec2(-0.072, 0.205), vec2(0.072, 0.205), 0.030, 0.030);
+    float dJar = smin(smin(dBelly, dNeck, 0.032), dRim, 0.018);
+    float dCap = (length(vec2(q.x / 0.105, (q.y - 0.215) / 0.056)) - 1.0) * 0.056;
+    float dAll = min(dJar, dCap);
+    float stickA = (1.0 - smoothstep(-aa, aa, dAll - 0.038)) * env;
+    if (stickA <= 0.01) return vec4(0.0);
+    float invS = 1.0 / max(stickA, 1e-4);
+    vec3 c = mix(uStickerCol, uOutlineCol, (1.0 - smoothstep(-aa, aa, dAll - 0.016)) * env * invS);
+
+    float jarA = (1.0 - smoothstep(-aa, aa, dJar)) * env;
+    if (jarA > 0.005) {
+      float shadeX = smoothstep(-0.16, 0.12, -q.x);
+      float shadeY = smoothstep(-0.18, 0.16, q.y);
+      vec3 jCol = mix(vec3(0.52, 0.31, 0.17), vec3(0.84, 0.56, 0.32), clamp(shadeX * 0.55 + shadeY * 0.45, 0.0, 1.0));
+      float hi = 1.0 - smoothstep(0.0, 0.068, length(vec2((q.x + 0.062) / 0.78, (q.y - 0.020) / 1.15)));
+      jCol = mix(jCol, vec3(0.98, 0.84, 0.64), hi * 0.58);
+      float dDia = (abs(q.x - 0.01) + abs(q.y + 0.03)) * 0.707 - 0.072;
+      float diaA = 1.0 - smoothstep(-aa, aa, dDia);
+      float diaRim = 1.0 - smoothstep(-aa, aa, abs(dDia) - 0.010);
+      jCol = mix(jCol, vec3(0.86, 0.22, 0.18), diaA * 0.96);
+      jCol = mix(jCol, vec3(0.96, 0.84, 0.42), diaRim * 0.90);
+      float dGly = min(
+        sdSeg2D(q, vec2(-0.025, -0.005), vec2(0.045, -0.005)),
+        min(sdSeg2D(q, vec2(0.010, -0.005), vec2(0.010, -0.060)),
+            sdSeg2D(q, vec2(-0.020, -0.042), vec2(0.040, -0.042)))
+      ) - 0.010;
+      jCol = mix(jCol, vec3(0.16, 0.14, 0.14), (1.0 - smoothstep(-aa, aa, dGly)) * diaA * 0.92);
+      c = mix(c, jCol, jarA * invS);
+    }
+
+    float capA = (1.0 - smoothstep(-aa, aa, dCap)) * env;
+    if (capA > 0.005) {
+      c = mix(c, mix(vec3(0.72, 0.15, 0.14), vec3(0.92, 0.28, 0.24), smoothstep(0.17, 0.26, q.y)), capA * invS);
+    }
+    float dTie = sdTaperedSeg2D(q, vec2(-0.088, 0.168), vec2(0.088, 0.168), 0.018, 0.018);
+    float tieA = (1.0 - smoothstep(-aa, aa, dTie)) * env;
+    if (tieA > 0.005) {
+      c = mix(c, vec3(0.973, 0.847, 0.408), tieA * invS);
+    }
+    return vec4(c, stickA);
+  }
   float dPod = smin(
     sdTaperedSeg2D(p, vec2(-0.25, -0.05), vec2(-0.01, -0.06), 0.054, 0.138),
     sdTaperedSeg2D(p, vec2(-0.01, -0.06), vec2( 0.16,  0.01), 0.138, 0.148),
@@ -1305,8 +1449,8 @@ vec4 evalFgFx(vec2 cp) {
       if (outerA > 0.01) {
         float invO = 1.0 / max(outerA, 1e-4);
         vec3 c = mix(uStickerCol, uOutlineCol, (1.0 - smoothstep(-aa, aa, dAll - 0.013)) * env * invO);
-        vec3 ringCol = (uPaopao == 0) ? uAccentLit : ((uPaopao == 3) ? vec3(0.522, 0.863, 0.957) : vec3(1.0, 0.88, 0.36));
-        vec3 starCol = (uPaopao == 0) ? vec3(0.973, 0.847, 0.416) : ((uPaopao == 3) ? vec3(1.0, 0.957, 0.549) : vec3(1.0, 0.88, 0.30));
+        vec3 ringCol = (uPaopao == 0 || uPaopao == 4) ? uAccentLit : ((uPaopao == 3) ? vec3(0.522, 0.863, 0.957) : vec3(1.0, 0.88, 0.36));
+        vec3 starCol = (uPaopao == 0 || uPaopao == 4) ? vec3(0.973, 0.847, 0.416) : ((uPaopao == 3) ? vec3(1.0, 0.957, 0.549) : vec3(1.0, 0.88, 0.30));
         c = mix(c, ringCol, (1.0 - smoothstep(-aa, aa, dRing)) * env * invO * 0.90);
         c = mix(c, starCol, (1.0 - smoothstep(-aa, aa, dStars)) * env * invO);
         return vec4(c, outerA);
@@ -1479,6 +1623,33 @@ vec4 evalFgFx(vec2 cp) {
           c = mix(c, vec3(0.99, 0.88, 0.41), (1.0 - smoothstep(-aa, aa, dCore)) * env * invO);
           return vec4(c, outA);
         }
+      } else if (uPaopao == 4) {
+        vec2 hc = vec2(((i == 0) ? 0.72 : -0.68) + 0.07 * sin(ph * TAU), 1.20 + ph * 0.42);
+        float hs = mix(0.115, 0.185, sin(ph * PI));
+        vec2 dp = cp - hc;
+        if (abs(dp.x) > hs * 1.25 + 0.05 || abs(dp.y) > hs * 1.25 + 0.05) continue;
+        float rot = ((i == 0) ? -0.25 : 0.25) + 0.22 * sin(ph * TAU);
+        float ca = cos(rot), sa = sin(rot);
+        vec2 p = vec2(dp.x * ca + dp.y * sa, -dp.x * sa + dp.y * ca) / max(hs, 0.01);
+        float dMoon = max(length(p) - 0.74, -(length(p - vec2(0.34, 0.22)) - 0.62));
+        vec2 sp = abs(p - vec2(0.36, 0.22));
+        float sz = 0.28;
+        float dStar = min((sp.x + sp.y - sz) * 0.707, min(max(sp.x - sz * 0.26, sp.y - sz), max(sp.y - sz * 0.26, sp.x - sz)));
+        float dAll = min(dMoon, dStar) * hs;
+        float outA = (1.0 - smoothstep(-aa, aa, dAll - 0.028)) * env;
+        if (outA > 0.01) {
+          float invO = 1.0 / max(outA, 1e-4);
+          vec3 c = mix(uStickerCol, uOutlineCol, (1.0 - smoothstep(-aa, aa, dAll - 0.013)) * env * invO);
+          float moonA = (1.0 - smoothstep(-aa, aa, dMoon * hs)) * env;
+          if (moonA > 0.005) {
+            c = mix(c, mix(uAccentBase, vec3(0.973, 0.847, 0.408), smoothstep(-0.65, 0.65, p.y)), moonA * invO);
+          }
+          float starA = (1.0 - smoothstep(-aa, aa, dStar * hs)) * env;
+          if (starA > 0.005) {
+            c = mix(c, vec3(1.0, 0.94, 0.56), starA * invO);
+          }
+          return vec4(c, outA);
+        }
       } else {
         vec2 hc = vec2(((i == 0) ? 0.66 : -0.62) + 0.08 * sin(ph * TAU), 1.14 + ph * 0.46);
         float hs = mix(0.06, 0.11, sin(ph * PI));
@@ -1507,7 +1678,7 @@ vec4 evalFgFx(vec2 cp) {
       float env = sin(ph * PI) * uFxVals.x;
       float outA = (1.0 - smoothstep(-aa, aa, dz - 0.026)) * env;
       if (outA > 0.01) {
-        vec3 zCol = (uPaopao == 0) ? vec3(0.10, 0.58, 0.66) : ((uPaopao == 2) ? vec3(0.78, 0.23, 0.18) : ((uPaopao == 3) ? vec3(0.38, 0.54, 0.84) : vec3(0.23, 0.33, 0.72)));
+        vec3 zCol = (uPaopao == 0) ? vec3(0.10, 0.58, 0.66) : ((uPaopao == 2) ? vec3(0.78, 0.23, 0.18) : ((uPaopao == 3) ? vec3(0.38, 0.54, 0.84) : ((uPaopao == 4) ? vec3(0.36, 0.65, 0.92) : vec3(0.23, 0.33, 0.72))));
         return vec4(mix(uStickerCol, zCol, (1.0 - smoothstep(-aa, aa, dz)) * env / max(outA, 1e-4)), outA);
       }
     }
@@ -1519,7 +1690,7 @@ vec4 evalFgFx(vec2 cp) {
     float d = min((sp.x + sp.y - sz) * 0.707, min(max(sp.x - sz * 0.28, sp.y - sz), max(sp.y - sz * 0.28, sp.x - sz)));
     float outA = (1.0 - smoothstep(-aa, aa, d - 0.025)) * uFxVals.w;
     if (outA > 0.01) {
-      vec3 spCol = (uPaopao == 0) ? uAccentLit : ((uPaopao == 2) ? vec3(0.99, 0.88, 0.41) : ((uPaopao == 3) ? vec3(1.000, 0.957, 0.549) : vec3(0.969, 0.902, 0.408)));
+      vec3 spCol = (uPaopao == 0) ? uAccentLit : ((uPaopao == 2) ? vec3(0.99, 0.88, 0.41) : ((uPaopao == 3) ? vec3(1.000, 0.957, 0.549) : ((uPaopao == 4) ? vec3(0.973, 0.847, 0.408) : vec3(0.969, 0.902, 0.408))));
       return vec4(mix(uStickerCol, spCol, (1.0 - smoothstep(-aa, aa, d)) * uFxVals.w / max(outA, 1e-4)), outA);
     }
   }
@@ -1965,7 +2136,7 @@ export class PaopaoWebGLRenderer {
     let aBase, aLit, aShad, aSwirl;
     if (f.customAccent) {
       aBase = f.customAccent.base; aLit = f.customAccent.lit; aShad = f.customAccent.shad; aSwirl = f.customAccent.shad;
-    } else if (f.isDusk) {
+    } else if (f.isDusk || f.isLing) {
       aBase = pal.accentBase; aLit = pal.accentLit; aShad = pal.accentShad; aSwirl = pal.accentSwirl;
     } else if (f.isNian) {
       aBase = pal.redBase; aLit = pal.redLit; aShad = pal.redShad; aSwirl = pal.tailSwirl;
@@ -1977,8 +2148,8 @@ export class PaopaoWebGLRenderer {
 
     const eyeTop = f.customEye || pal.eyeTop || pal.eyeFill;
     const eyeBot = f.customEye || pal.eyeBot || pal.eyeFill;
-    const browF = ((f.isDusk || f.isSi) && f.customAccent) ? f.customAccent.base : pal.browFill;
-    const browE = ((f.isDusk || f.isSi) && f.customAccent) ? f.customAccent.shad : pal.browEdge;
+    const browF = ((f.isDusk || f.isSi || f.isLing) && f.customAccent) ? f.customAccent.base : pal.browFill;
+    const browE = ((f.isDusk || f.isSi || f.isLing) && f.customAccent) ? f.customAccent.shad : pal.browEdge;
 
     gl.uniform3fv(u.uBodyBase, bBase);
     gl.uniform3fv(u.uBodyLit, bLit);

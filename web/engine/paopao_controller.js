@@ -345,13 +345,15 @@ export class PaopaoController {
     let skidIntensity = 0;
 
     if (behavior === BehaviorMode.Follow) {
-      const toX = this._smoothCurX - this.posX;
-      const toY = this._smoothCurY - this.posY;
+      // Team slots already include spacing. Keep gestures tied to the real pointer.
+      const target = cfg.teamTarget;
+      const toX = (target?.x ?? this._smoothCurX) - this.posX;
+      const toY = (target?.y ?? this._smoothCurY) - this.posY;
       const dist = Math.hypot(toX, toY);
       const nx = dist > 0.5 ? toX / dist : Math.sin(this.facingYaw);
       const ny = dist > 0.5 ? toY / dist : Math.cos(this.facingYaw);
       const boxSize = cfg.boxSizePx || 204;
-      const desired = followRadius(followDist, boxSize, ny);
+      const desired = target ? 0 : followRadius(followDist, boxSize, ny);
       const excess = dist - desired;
 
       if (input.leftDown && actionOn('drag')) {
@@ -369,7 +371,10 @@ export class PaopaoController {
       // Approach the edge of the tolerance band continuously, even at 1 px/s.
       const radius = desired + (retreat ? -tolerance : tolerance);
       let dx = 0, dy = 0;
-      if (chase || retreat) {
+      if (target) {
+        dx = toX;
+        dy = toY;
+      } else if (chase || retreat) {
         let tx = this._smoothCurX - nx * radius;
         let ty = this._smoothCurY - ny * radius;
         // Slide along the edge when the desired retreat would leave the screen.
@@ -398,8 +403,8 @@ export class PaopaoController {
         ? Math.min(3.5, this._chaseTime + dt) : Math.max(0, this._chaseTime - dt * 3.5);
       const turbo = speedMode === 'turbo';
       const boost = turbo ? smoothstep(0.20, 0.85, this._chaseTime) * smoothstep(70, 270, gap) : 0;
-      const limit = retreat ? 240 : turbo ? lerp(640, 1150, boost) : 480;
-      const omega = skidding ? 10 : retreat ? 13 : turbo ? 17 : 14;
+      const limit = target ? (turbo ? 1400 : 600) : retreat ? 240 : turbo ? lerp(640, 1150, boost) : 480;
+      const omega = target ? 26 : skidding ? 10 : retreat ? 13 : turbo ? 17 : 14;
       this._followStep(dx, dy, omega, limit, dt, bounds);
 
       const spd = Math.hypot(this.velX, this.velY);
@@ -657,7 +662,7 @@ export class PaopaoController {
     const fwdAcc = accX * sinY + accY * cosY;
     const sideAcc = accX * cosY - accY * sinY;
 
-    const siBonus = paopao === 'si' ? 1.15 : 1.0;
+    const siBonus = paopao === 'si' ? 1.15 : paopao === 'ling' ? 1.08 : 1.0;
     const windBack = clamp(fwdSpd / 520, -0.35, 0.72) + clamp(fwdAcc / 2600, -0.55, 0.55);
     const lateralFlare = clamp(-sideAcc / 2800 - sideSpd / 1100 + Math.abs(yawVel) * 0.048, -0.45, 0.60);
     const targetX = clamp((this.currentPose.charmSwingX || 0) + lateralFlare * siBonus, -0.82, 0.85);

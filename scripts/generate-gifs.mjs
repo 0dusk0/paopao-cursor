@@ -21,6 +21,7 @@ function buildNineGridFrame(paopao, u) {
   const isDusk = paopao === 'dusk';
   const isNian = paopao === 'nian';
   const isSi   = paopao === 'si';
+  const isLing = paopao === 'ling';
 
   const turn = restPose();
   turn.yaw = -34 * DEG2RAD + u * TAU;
@@ -35,7 +36,7 @@ function buildNineGridFrame(paopao, u) {
   turn.beadJiggle = 0.012 * Math.max(0, b1);
   if (isSi) turn.blush = 0.42;
 
-  const idlePeriod = isSi ? (TAU / 2.15) : isNian ? (TAU / 2.5) : isDusk ? (TAU / 1.9) : (TAU / 2.2);
+  const idlePeriod = isSi ? (TAU / 2.15) : isNian ? (TAU / 2.5) : isDusk ? (TAU / 1.9) : isLing ? (TAU / 2.0) : (TAU / 2.2);
   const eyeBlink = 1.0 - Math.exp(-Math.pow((u - 0.46) / 0.045, 2));
   let idle = evalIdle(u * idlePeriod, eyeBlink, paopao);
   if (u > 0.80) {
@@ -51,7 +52,7 @@ function buildNineGridFrame(paopao, u) {
 
   const run = evalRun(u * 1.6, paopao, u * TAU * 4.0);
   run.yaw = -56 * DEG2RAD;
-  run.fxPhase = u * (isNian ? (1.0 / 2.4) : isDusk ? (1.0 / 2.1) : isSi ? (1.0 / 2.5) : 0.45) * 2.0;
+  run.fxPhase = u * (isNian ? (1.0 / 2.4) : isDusk ? (1.0 / 2.1) : isSi ? (1.0 / 2.5) : isLing ? (1.0 / 2.2) : 0.45) * 2.0;
 
   const hopFreq = isSi ? 8.6 : isNian ? 7.8 : isDusk ? 6.4 : 6.8;
   const happy = evalHappyHop(u * (TAU * 2.0 / hopFreq), paopao);
@@ -69,7 +70,7 @@ function buildNineGridFrame(paopao, u) {
   const shock = evalShock(u, u * 1.5, paopao);
   shock.yaw = -28 * DEG2RAD;
 
-  const sleepFreq = isNian ? 1.35 : isDusk ? 1.30 : 1.45;
+  const sleepFreq = isNian ? 1.35 : isDusk ? 1.30 : isLing ? 1.25 : 1.45;
   const sleep = evalSleep(u * (TAU / sleepFreq), paopao);
   sleep.yaw = (isDusk ? -36 : -32) * DEG2RAD;
   sleep.fxPhase = u * (1.0 / 0.42);
@@ -178,8 +179,8 @@ if (!isMainThread) {
   parentPort.postMessage(results, results.map((r) => r.buffer));
 } else {
   const args = process.argv.slice(2);
-  const requested = args.filter((a) => ['dusk', 'shu', 'nian', 'si'].includes(a));
-  const paopaos = requested.length ? requested : ['dusk', 'shu', 'nian', 'si'];
+  const requested = args.filter((a) => ['dusk', 'shu', 'nian', 'si', 'ling'].includes(a));
+  const paopaos = requested.length ? requested : ['dusk', 'shu', 'nian', 'si', 'ling'];
   const cellSize = Number(process.env.GIF_CELL || 180);
   const totalFrames = Number(process.env.GIF_FRAMES || 40);
   const fps = Number(process.env.GIF_FPS || 25);

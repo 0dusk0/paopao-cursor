@@ -219,8 +219,45 @@ function evalTailSwirl(f, qx, qy, qz) {
     (1.0 - smoothstep(0.125, 0.155, sr)) * sideVis;
 }
 
+function sdCapRaw(px, py, pz, ax, ay, az, ra, bx, by, bz, rb) {
+  const pax = px - ax, pay = py - ay, paz = pz - az;
+  const bax = bx - ax, bay = by - ay, baz = bz - az;
+  const h = clamp((pax * bax + pay * bay + paz * baz) / Math.max(bax * bax + bay * bay + baz * baz, 1e-6), 0, 1);
+  return Math.hypot(pax - bax * h, pay - bay * h, paz - baz * h) - (ra + (rb - ra) * h);
+}
+
+function evalLingGourd(f, qx, qy, qz) {
+  const pt = mulT3(f.leftTagBasis, qx - f.leftTagAnchor[0], qy - f.leftTagAnchor[1], qz - f.leftTagAnchor[2]);
+  const dUp = sdEllipsoid(pt[0], pt[1] + 0.052, pt[2], 0.072, 0.065, 0.072);
+  const dLo = sdEllipsoid(pt[0], pt[1] + 0.178, pt[2], 0.104, 0.100, 0.104);
+  return smin(dUp, dLo, 0.026);
+}
+
+function evalLingTassel(f, qx, qy, qz) {
+  const a = f.knotCap.a, b = f.knotCap.b;
+  const mx = a[0] + (b[0] - a[0]) * 0.48;
+  const my = a[1] + (b[1] - a[1]) * 0.48 - 0.030;
+  const mz = a[2] + (b[2] - a[2]) * 0.48 + 0.018;
+  const d1 = sdCapRaw(qx, qy, qz, a[0], a[1], a[2], f.knotCap.ra, mx, my, mz, 0.028);
+  const d2 = sdCapRaw(qx, qy, qz, mx, my, mz, 0.028, b[0], b[1], b[2], f.knotCap.rb);
+  const dMain = smin(d1, d2, 0.022);
+  const dSplay = sdCapRaw(qx, qy, qz, mx + 0.012, my + 0.008, mz - 0.008, 0.022, b[0] + 0.032, b[1] + 0.012, b[2] - 0.014, 0.022);
+  return smin(dMain, dSplay, 0.018);
+}
+
 function evalCord(f, qx, qy, qz) {
-  if (f.isNian || f.isSi) {
+  if (f.isLing) {
+    const pc = mulT3(f.leftCordBasis, qx - f.leftCordCenter[0], qy - f.leftCordCenter[1], qz - f.leftCordCenter[2]);
+    const dLoop = sdTorusY(pc[0], pc[1], pc[2], 0.134, 0.038);
+    const dLink = sdCap(qx, qy, qz, f.linkCordCap);
+    const pt = mulT3(f.leftTagBasis, qx - f.leftTagAnchor[0], qy - f.leftTagAnchor[1], qz - f.leftTagAnchor[2]);
+    const dWaist = sdTorusY(pt[0], pt[1] + 0.102, pt[2], 0.068, 0.019);
+    const dCork = sdEllipsoid(pt[0], pt[1] - 0.020, pt[2], 0.024, 0.030, 0.024);
+    const dStub = sdEllipsoid(pt[0], pt[1] + 0.272, pt[2], 0.015, 0.026, 0.015);
+    return Math.min(Math.min(dLoop, dLink), Math.min(dWaist, Math.min(dCork, dStub)));
+  }
+  if (f.isSi) return Math.min(sdCap(qx, qy, qz, f.knotCap), sdCap(qx, qy, qz, f.linkCordCap));
+  if (f.isNian) {
     return sdCap(qx, qy, qz, f.linkCordCap);
   }
   if (f.isDusk) {
@@ -234,6 +271,11 @@ function evalCord(f, qx, qy, qz) {
 }
 
 function evalTag(f, qx, qy, qz) {
+  if (f.isLing) {
+    const dG = evalLingGourd(f, qx, qy, qz);
+    const dT = evalLingTassel(f, qx, qy, qz);
+    return dG < dT ? dG : dT;
+  }
   const pt = mulT3(f.leftTagBasis, qx - f.leftTagAnchor[0], qy - f.leftTagAnchor[1], qz - f.leftTagAnchor[2]);
   const halfY = f.isDusk ? 0.205 : f.isNian ? 0.188 : f.isSi ? 0.185 : 0.228;
   const halfZ = f.isDusk ? 0.072 : f.isNian ? 0.066 : f.isSi ? 0.068 : 0.070;
@@ -242,6 +284,9 @@ function evalTag(f, qx, qy, qz) {
 }
 
 function evalTagEdge(f, qx, qy, qz) {
+  if (f.isLing) {
+    return evalLingTassel(f, qx, qy, qz) < evalLingGourd(f, qx, qy, qz) ? 1.0 : 0.0;
+  }
   const pt = mulT3(f.leftTagBasis, qx - f.leftTagAnchor[0], qy - f.leftTagAnchor[1], qz - f.leftTagAnchor[2]);
   const halfY = f.isDusk ? 0.205 : f.isNian ? 0.188 : f.isSi ? 0.185 : 0.228;
   const halfZ = f.isDusk ? 0.072 : f.isNian ? 0.066 : f.isSi ? 0.068 : 0.070;
@@ -267,7 +312,10 @@ function evalPart(f, part, qx, qy, qz) {
         const dRing = sdBeadRing9(pb[0], pb[1], pb[2], 0.220, 0.068);
         const c = f.beadCenter;
         const dBlue = sdEllipsoid(qx - c[0], qy - c[1], qz - c[2], 0.076, 0.076, 0.076);
-        d = dRing < dBlue ? dRing : dBlue;
+        d = Math.min(dRing, dBlue, sdTorusY(pb[0], pb[1], pb[2], 0.220, 0.012));
+      } else if (f.isLing) {
+        const c = f.beadCenter;
+        d = sdEllipsoid(qx - c[0], qy - c[1], qz - c[2], 0.052, 0.050, 0.052);
       } else {
         const pb = mulT3(f.rightBeadBasis, qx - f.rightBeadCenter[0], qy - f.rightBeadCenter[1], qz - f.rightBeadCenter[2]);
         d = sdBeadRing13(pb[0], pb[1], pb[2], 0.182, 0.048);
@@ -376,12 +424,12 @@ function evalBodyAlbedo(f, px, py, pz, nx, ny, nz, aaWorld) {
         const ry = -bx * 0.292 + by * 0.956;
         bx = rx; by = ry;
       }
-      const rxR = f.isSi ? 0.098 : f.isDusk ? 0.105 : 0.122;
+      const rxR = f.isSi ? 0.098 : f.isDusk ? 0.105 : f.isLing ? 0.112 : 0.122;
       const ryR = f.isSi ? 0.084 : f.isDusk ? 0.085 : 0.078;
       const dBrow = (Math.hypot(bx / rxR, by / ryR) - 1.0) * 0.092;
       const fillA = (1.0 - smoothstep(-aa, aa, dBrow)) * faceFade;
       const rimA = (1.0 - smoothstep(0.0, aa + 0.015, Math.abs(dBrow))) * faceFade;
-      const tintBrow = (f.isDusk || f.isSi) && f.customAccent;
+      const tintBrow = (f.isDusk || f.isSi || f.isLing) && f.customAccent;
       const browFill = tintBrow ? f.customAccent.base : pal.browFill;
       const browEdge = tintBrow ? f.customAccent.shad : pal.browEdge;
       setCol(browFill, fillA, f.isSi, true);
@@ -389,63 +437,68 @@ function evalBodyAlbedo(f, px, py, pz, nx, ny, nz, aaWorld) {
     }
 
     const ax = Math.abs(fx);
-    const ex = Math.abs(fx - lookX) - (f.isSi ? 0.43 : 0.45);
+    const fxL = fx - lookX;
+    const ex = Math.abs(fxL) - (f.isSi ? 0.43 : 0.45);
     const ey = fy - lookY;
 
     if (expr === FaceExpr.Default) {
       const open01 = clamp(f.pose.eyeOpen, 0, 1);
-      const halfW = f.isNian ? 0.186 : f.isSi ? 0.202 : 0.196;
-      const botCapCenterY = f.isNian ? -0.190 : f.isDusk ? -0.186 : f.isSi ? -0.172 : -0.172;
-      const topOpenY = f.isNian ? 0.182 : f.isSi ? 0.156 : f.isDusk ? 0.148 : 0.135;
-      const topClosedY = -0.235;
-      const curTopY = lerp(topClosedY, topOpenY, open01);
-      const lidSlope = f.isNian ? (0.37 * open01) : f.isSi ? (0.21 * open01) : 0.0;
+      if (f.isLing && fxL < 0.0) {
+        const exW = fxL + 0.45;
+        const dWink = sdSeg2D(exW, ey, -0.172, -0.112, 0.172, -0.068) - 0.036;
+        setCol(pal.inkDark, (1.0 - smoothstep(-aa, aa, dWink)) * faceFade, true);
+      } else {
+        const halfW = f.isNian ? 0.186 : f.isSi ? 0.202 : f.isLing ? 0.200 : 0.196;
+        const botCapCenterY = f.isNian ? -0.190 : f.isDusk ? -0.186 : f.isLing ? -0.182 : -0.172;
+        const topOpenY = f.isNian ? 0.182 : f.isSi ? 0.156 : f.isDusk ? 0.148 : f.isLing ? 0.145 : 0.135;
+        const topClosedY = -0.235;
+        const curTopY = lerp(topClosedY, topOpenY, open01);
+        const lidSlope = f.isNian ? (0.37 * open01) : f.isSi ? (0.21 * open01) : f.isLing ? (-0.11 * open01) : 0.0;
 
-      if (open01 > 0.08) {
-        const capTopPad = f.isNian ? 0.12 : f.isSi ? 0.08 : 0.05;
-        const dCap = sdSeg2D(ex, ey, 0, topOpenY + capTopPad, 0, botCapCenterY) - halfW;
-        const dClip = (ey - (curTopY + lidSlope * ex)) / Math.hypot(1.0, lidSlope);
-        const dEyeShape = Math.max(dCap, dClip);
-        const eyeFillA = (1.0 - smoothstep(-aa, aa, dEyeShape)) * faceFade;
+        if (open01 > 0.08) {
+          const capTopPad = f.isNian ? 0.12 : f.isSi ? 0.08 : 0.05;
+          const dCap = sdSeg2D(ex, ey, 0, topOpenY + capTopPad, 0, botCapCenterY) - halfW;
+          const dClip = (ey - (curTopY + lidSlope * ex)) / Math.hypot(1.0, lidSlope);
+          const dEyeShape = Math.max(dCap, dClip);
+          const eyeFillA = (1.0 - smoothstep(-aa, aa, dEyeShape)) * faceFade;
 
-        let eyeCol;
-        if (f.customEye) {
-          eyeCol = f.customEye;
-        } else {
+          let eyeCol;
+          if (f.customEye) {
+            eyeCol = f.customEye;
+          } else {
+            const gT = clamp((ey - (botCapCenterY - halfW)) / Math.max(topOpenY - (botCapCenterY - halfW), 0.1), 0, 1);
+            eyeCol = mixC(pal.eyeBot || pal.eyeFill, pal.eyeTop || pal.eyeFill, gT);
+          }
+          setCol(eyeCol, eyeFillA, false, true);
 
-          const gT = clamp((ey - (botCapCenterY - halfW)) / Math.max(topOpenY - (botCapCenterY - halfW), 0.1), 0, 1);
-          eyeCol = mixC(pal.eyeBot || pal.eyeFill, pal.eyeTop || pal.eyeFill, gT);
+          if (f.isSi) {
+            const dHi = Math.hypot(ex + 0.055, ey - (curTopY - 0.115)) - 0.042;
+            const dGlint = (Math.abs(ex - 0.058) + Math.abs(ey - (botCapCenterY - 0.035))) * 0.707 - 0.028;
+            const hiA = (1.0 - smoothstep(-aa * 0.7, aa * 0.7, dHi)) * eyeFillA * 0.48;
+            const glA = (1.0 - smoothstep(-aa * 0.7, aa * 0.7, dGlint)) * eyeFillA * 0.28;
+            setCol([0.96, 0.995, 1.0], Math.max(hiA, glA), false, true);
+          } else {
+            const dOutline = Math.abs(dEyeShape) - ((f.isDusk || f.isLing) ? 0.021 : 0.019);
+            const outA = (1.0 - smoothstep(-aa, aa, dOutline)) * faceFade;
+            setCol(pal.inkDark, outA, true);
+          }
         }
-        setCol(eyeCol, eyeFillA, false, true);
 
-        if (f.isSi) {
-
-          const dHi = Math.hypot(ex + 0.055, ey - (curTopY - 0.115)) - 0.042;
-          const dGlint = (Math.abs(ex - 0.058) + Math.abs(ey - (botCapCenterY - 0.035))) * 0.707 - 0.028;
-          const hiA = (1.0 - smoothstep(-aa * 0.7, aa * 0.7, dHi)) * eyeFillA * 0.48;
-          const glA = (1.0 - smoothstep(-aa * 0.7, aa * 0.7, dGlint)) * eyeFillA * 0.28;
-          setCol([0.96, 0.995, 1.0], Math.max(hiA, glA), false, true);
-        } else {
-          const dOutline = Math.abs(dEyeShape) - (f.isDusk ? 0.022 : 0.019);
-          const outA = (1.0 - smoothstep(-aa, aa, dOutline)) * faceFade;
-          setCol(pal.inkDark, outA, true);
-        }
+        const archAmt = f.isNian ? lerp(0.015, -0.008, open01)
+          : f.isSi ? lerp(0.032, -0.008, open01)
+          : (f.isDusk || f.isLing) ? lerp(0.040, -0.010, open01)
+          : lerp(0.055, -0.028, open01);
+        const arch = archAmt * (ex * ex) / (halfW * halfW);
+        const lidInW = halfW + (f.isNian ? 0.030 : f.isSi ? 0.038 : lerp(0.030, (f.isDusk || f.isLing) ? 0.064 : 0.055, open01));
+        const lidOutW = halfW + (f.isNian ? lerp(0.035, 0.074, open01) : f.isSi ? lerp(0.032, 0.058, open01) : lerp(0.030, (f.isDusk || f.isLing) ? 0.070 : 0.055, open01));
+        const lidThick = lerp(0.032, (f.isDusk || f.isSi || f.isLing) ? 0.047 : 0.043, open01);
+        const dLid = sdSeg2D(
+          ex, ey - arch,
+          -lidInW, curTopY + 0.008 - lidSlope * lidInW,
+          lidOutW, curTopY + 0.008 + lidSlope * lidOutW
+        ) - lidThick;
+        setCol(pal.inkDark, (1.0 - smoothstep(-aa, aa, dLid)) * faceFade, true);
       }
-
-      const archAmt = f.isNian ? lerp(0.015, -0.008, open01)
-        : f.isSi ? lerp(0.032, -0.008, open01)
-        : f.isDusk ? lerp(0.040, -0.010, open01)
-        : lerp(0.055, -0.028, open01);
-      const arch = archAmt * (ex * ex) / (halfW * halfW);
-      const lidInW = halfW + (f.isNian ? 0.030 : f.isSi ? 0.038 : lerp(0.030, f.isDusk ? 0.068 : 0.055, open01));
-      const lidOutW = halfW + (f.isNian ? lerp(0.035, 0.074, open01) : f.isSi ? lerp(0.032, 0.058, open01) : lerp(0.030, f.isDusk ? 0.072 : 0.055, open01));
-      const lidThick = lerp(0.032, (f.isDusk || f.isSi) ? 0.046 : 0.043, open01);
-      const dLid = sdSeg2D(
-        ex, ey - arch,
-        -lidInW, curTopY + 0.008 - lidSlope * lidInW,
-        lidOutW, curTopY + 0.008 + lidSlope * lidOutW
-      ) - lidThick;
-      setCol(pal.inkDark, (1.0 - smoothstep(-aa, aa, dLid)) * faceFade, true);
     } else if (expr === FaceExpr.Blink) {
       const curve = 0.050 * (ex * ex) / (0.21 * 0.21);
       const dBar = sdSeg2D(ex, ey - curve, -0.23, -0.22, 0.23, -0.22) - 0.032;
@@ -505,6 +558,14 @@ function evalBodyAlbedo(f, px, py, pz, nx, ny, nz, aaWorld) {
       const dPout = sdArc2D(fx, fy, 0.0, -0.445, 0.098, 0.18 * PI, 0.82 * PI) - 0.024;
       setCol(pal.inkDark, (1.0 - smoothstep(-aa, aa, dPout)) * faceFade, true);
     } else {
+      if (f.isLing && expr !== FaceExpr.Sleep) {
+        const bx0 = fx + 0.155, by0 = fy + 0.285;
+        const rx = bx0 * 0.900 - by0 * 0.436;
+        const ry = bx0 * 0.436 + by0 * 0.900;
+        const dBlep = (Math.hypot(rx / 0.066, ry / 0.052) - 1.0) * 0.054;
+        setCol([0.957, 0.549, 0.490], (1.0 - smoothstep(-aa, aa, dBlep)) * faceFade, false, true);
+        setCol(pal.inkDark, (1.0 - smoothstep(-aa, aa, Math.abs(dBlep) - 0.018)) * faceFade, true);
+      }
       const dW = sdArc2D(ax, fy, 0.088, -0.292, 0.088, -0.92 * PI, -0.10 * PI) - 0.022;
       setCol(pal.inkDark, (1.0 - smoothstep(-aa, aa, dW)) * faceFade, true);
       if (f.isNian && expr === FaceExpr.Sleep) {
@@ -587,7 +648,7 @@ function evalBodyAlbedo(f, px, py, pz, nx, ny, nz, aaWorld) {
         setCol(edgeCol, (1.0 - smoothstep(-aa, aa, Math.abs(dAll) - 0.008)) * sideFade * 0.55, false, true);
       }
     }
-  } else if (Math.abs(nx) > 0.34) {
+  } else if (f.isShu && Math.abs(nx) > 0.34) {
 
     const centerZ = lerp(-0.15, 0.04, f.longAmt);
     const centerY = lerp(0.46, 0.66, f.longAmt);
@@ -655,7 +716,7 @@ function shadeHit(f, h, aaWorld) {
       shad = [base[0] * 0.855, base[1] * 0.885, base[2] * 0.915];
     }
   } else if (h.mat === MAT_HORN) {
-    if (f.isDusk) {
+    if (f.isDusk || f.isLing) {
       const acc = f.customAccent;
       const tipGlow = smoothstep(0.55, 0.95, clamp(h.aux, 0, 1)) * 0.22;
       base = acc ? acc.base : mixC(pal.accentBase, pal.accentLit, tipGlow);
@@ -713,7 +774,11 @@ function shadeHit(f, h, aaWorld) {
       isGlossyBead = true;
     }
   } else if (h.mat === MAT_CORD) {
-    if (f.isSi) {
+    if (f.isLing && Math.hypot(h.px * f.invStXZ - f.leftCordCenter[0],
+        h.py * f.invSqY - f.leftCordCenter[1], h.pz * f.invStXZ - f.leftCordCenter[2]) < 0.176) {
+      base = pal.tasselBase; lit = pal.tasselLit; shad = pal.tasselShad;
+      isGlossyBead = true;
+    } else if (f.isSi) {
       base = pal.blueBase; lit = pal.blueLit; shad = pal.blueShad;
     } else {
       base = pal.cordBase; lit = pal.cordLit; shad = f.isNian ? pal.outline : pal.cordShad;
@@ -785,8 +850,21 @@ function shadeHit(f, h, aaWorld) {
       shad = mixC(pal.tagYelShad, pal.blueShad, blueFrac);
       const divLine = 1.0 - smoothstep(0.0, splitW * 1.25, Math.abs(py - 0.096));
       base = mixC(base, pal.outline, divLine * 0.78);
+    } else if (f.isLing) {
+      if (h.aux < 0.5) {
+        const qx = h.px * f.invStXZ, qy = h.py * f.invSqY, qz = h.pz * f.invStXZ;
+        const pt = mulT3(f.leftTagBasis, qx - f.leftTagAnchor[0], qy - f.leftTagAnchor[1], qz - f.leftTagAnchor[2]);
+        const rib = 0.5 + 0.5 * Math.cos(Math.atan2(pt[2], pt[0]) * 6.0);
+        base = mixC(pal.gourdBase, pal.gourdLit, rib * 0.14);
+        lit = pal.gourdLit;
+        shad = pal.gourdShad;
+      } else {
+        const strand = 0.5 + 0.5 * Math.sin((h.px * 88.0 + h.pz * 88.0));
+        base = mixC(pal.tasselBase, pal.tasselLit, strand * 0.24);
+        lit = pal.tasselLit;
+        shad = pal.tasselShad;
+      }
     } else {
-
       const qx = h.px * f.invStXZ, qy = h.py * f.invSqY, qz = h.pz * f.invStXZ;
       const pt = mulT3(f.leftTagBasis, qx - f.leftTagAnchor[0], qy - f.leftTagAnchor[1], qz - f.leftTagAnchor[2]);
       const py = pt[1] + 0.232;
@@ -797,7 +875,7 @@ function shadeHit(f, h, aaWorld) {
       shad = mixC(pal.tagShad, pal.yelShad, hemA * 0.80);
     }
   } else if (h.mat === MAT_SPIKE || h.mat === MAT_FOOT) {
-    if (f.isDusk) {
+    if (f.isDusk || f.isLing) {
       const acc = f.customAccent;
       base = acc ? acc.base : pal.accentBase;
       lit = acc ? acc.lit : pal.accentLit;
@@ -817,10 +895,10 @@ function shadeHit(f, h, aaWorld) {
     }
   } else if (h.mat === MAT_TAIL) {
     const acc = f.customAccent;
-    base = acc ? acc.base : (f.isDusk ? pal.accentBase : pal.tailBase);
-    lit = acc ? acc.lit : (f.isDusk ? pal.accentLit : pal.tailLit);
-    shad = acc ? acc.shad : (f.isDusk ? pal.accentShad : pal.tailShad);
-    const swirl = acc ? acc.shad : (f.isDusk ? pal.accentSwirl : pal.tailSwirl);
+    base = acc ? acc.base : ((f.isDusk || f.isLing) ? pal.accentBase : pal.tailBase);
+    lit = acc ? acc.lit : ((f.isDusk || f.isLing) ? pal.accentLit : pal.tailLit);
+    shad = acc ? acc.shad : ((f.isDusk || f.isLing) ? pal.accentShad : pal.tailShad);
+    const swirl = acc ? acc.shad : ((f.isDusk || f.isLing) ? pal.accentSwirl : pal.tailSwirl);
     if (h.aux > 0.02) {
       base = mixC(base, swirl, h.aux * 0.88);
       lit = mixC(lit, shad, h.aux * 0.78);
@@ -862,7 +940,7 @@ function shadeHit(f, h, aaWorld) {
     c = mixC(c, base, keepUnshaded);
   }
 
-  if (h.mat === MAT_TAG && !f.isDusk) {
+  if (h.mat === MAT_TAG && !f.isDusk && !f.isLing) {
     const borderW = Math.max(0.010, aaWorld * 1.15);
     const tagRim = 1.0 - smoothstep(0.0, borderW, h.aux);
     c = mixC(c, pal.outline, tagRim * (f.isSi ? 0.78 : 0.62));
@@ -1008,6 +1086,35 @@ function evalTrail(f, cx, cy) {
     c = mixC(c, pal.tagYelLit, (1.0 - smoothstep(-aa, aa, dGold)) * invO * 0.96);
     c = mixC(c, pal.tagYelBase, (1.0 - smoothstep(-aa, aa, dSparks)) * invO * 0.96);
     return { col: c, a: outA * f.trailVis * 0.95 };
+  }
+
+  if (f.isLing) {
+    if (lx < -0.10 || lx > 1.06 * L + 0.08 || Math.abs(ly) > 0.48) return null;
+    const ph = f.pose.fxPhase * 15.5;
+    const w1 = 0.056 * Math.sin(lx * 7.8 - ph);
+    const w2 = 0.032 * Math.cos(lx * 11.4 - ph * 1.25);
+    const dBlue = sdTaperedSeg2D(lx, ly - w1, 0.0, 0.0, 0.96 * L, 0.02 + w2, 0.176, 0.022);
+    const dMist = sdTaperedSeg2D(lx, ly - w1 * 0.85, 0.04, 0.042, 0.82 * L, 0.05 + w2, 0.100, 0.015);
+    const dLav = sdTaperedSeg2D(lx, ly - w1 * 1.12, 0.06, -0.048, 0.72 * L, -0.04 - w2 * 0.7, 0.064, 0.010);
+    let dSparks = 1e5;
+    for (let i = 0; i < 4; i++) {
+      const u = (f.pose.fxPhase * 2.2 + i * 0.25) % 1.0;
+      const sx = lerp(0.40, 0.98, u) * L;
+      const sy = ((i & 1) ? 0.22 : -0.20) + 0.05 * Math.sin(u * TAU + i * 1.7);
+      const sr = lerp(0.046, 0.016, u);
+      const dd = (Math.abs(lx - sx) + Math.abs(ly - sy)) * 0.707 - sr;
+      if (dd < dSparks) dSparks = dd;
+    }
+    const dAll = Math.min(dBlue, dSparks);
+    const stickPad = f.stickerBorder ? 0.028 : 0.012;
+    const outA = 1.0 - smoothstep(-aa, aa, dAll - stickPad);
+    if (outA <= 0.01) return null;
+    const invO = 1.0 / Math.max(outA, 1e-4);
+    let c = f.stickerBorder ? mixC(pal.sticker, pal.accentBase, (1.0 - smoothstep(-aa, aa, dAll)) * invO) : pal.accentBase;
+    c = mixC(c, pal.bodyLit, (1.0 - smoothstep(-aa, aa, dMist)) * invO * 0.90);
+    c = mixC(c, pal.eyeTop, (1.0 - smoothstep(-aa, aa, dLav)) * invO * 0.88);
+    c = mixC(c, pal.tasselLit, (1.0 - smoothstep(-aa, aa, dSparks)) * invO * 0.96);
+    return { col: c, a: outA * f.trailVis * 0.94 };
   }
 
   if (lx < 0 || lx > 0.98 * L || Math.abs(ly) > 0.34) return null;
@@ -1254,6 +1361,55 @@ function evalSleepPillowBg(f, cx, cy) {
     return { col: c, a: stickA };
   }
 
+  if (f.isLing) {
+    const qx = px - 0.05, qy = py + 0.02;
+    const dBelly = (Math.hypot(qx / 0.175, (qy + 0.03) / 0.160) - 1.0) * 0.160;
+    const dNeck = sdTaperedSeg2D(qx, qy, 0.0, 0.10, 0.0, 0.195, 0.095, 0.078);
+    const dRim = sdTaperedSeg2D(qx, qy, -0.072, 0.205, 0.072, 0.205, 0.030, 0.030);
+    const dJar = smin(smin(dBelly, dNeck, 0.032), dRim, 0.018);
+    const dCap = (Math.hypot(qx / 0.105, (qy - 0.215) / 0.056) - 1.0) * 0.056;
+    const dAll = Math.min(dJar, dCap);
+    const stickA = (1.0 - smoothstep(-aa, aa, dAll - 0.038)) * env;
+    if (stickA <= 0.01) return null;
+    const invS = 1.0 / Math.max(stickA, 1e-4);
+    let c = mixC(pal.sticker, pal.outline, (1.0 - smoothstep(-aa, aa, dAll - 0.016)) * env * invS);
+
+    const jarA = (1.0 - smoothstep(-aa, aa, dJar)) * env;
+    if (jarA > 0.005) {
+      const shadeX = smoothstep(-0.16, 0.12, -qx);
+      const shadeY = smoothstep(-0.18, 0.16, qy);
+      let jCol = mixC([0.52, 0.31, 0.17], [0.84, 0.56, 0.32], clamp(shadeX * 0.55 + shadeY * 0.45, 0, 1));
+      const hi = 1.0 - smoothstep(0.0, 0.068, Math.hypot((qx + 0.062) / 0.78, (qy - 0.020) / 1.15));
+      jCol = mixC(jCol, [0.98, 0.84, 0.64], hi * 0.58);
+      const dDia = (Math.abs(qx - 0.01) + Math.abs(qy + 0.03)) * 0.707 - 0.072;
+      const diaA = 1.0 - smoothstep(-aa, aa, dDia);
+      const diaRim = 1.0 - smoothstep(-aa, aa, Math.abs(dDia) - 0.010);
+      jCol = mixC(jCol, [0.86, 0.22, 0.18], diaA * 0.96);
+      jCol = mixC(jCol, [0.96, 0.84, 0.42], diaRim * 0.90);
+      const dGly = Math.min(
+        sdSeg2D(qx, qy, -0.025, -0.005, 0.045, -0.005),
+        Math.min(
+          sdSeg2D(qx, qy, 0.010, -0.005, 0.010, -0.060),
+          sdSeg2D(qx, qy, -0.020, -0.042, 0.040, -0.042)
+        )
+      ) - 0.010;
+      jCol = mixC(jCol, [0.16, 0.14, 0.14], (1.0 - smoothstep(-aa, aa, dGly)) * diaA * 0.92);
+      c = mixC(c, jCol, jarA * invS);
+    }
+
+    const capA = (1.0 - smoothstep(-aa, aa, dCap)) * env;
+    if (capA > 0.005) {
+      const capCol = mixC([0.72, 0.15, 0.14], [0.92, 0.28, 0.24], smoothstep(0.17, 0.26, qy));
+      c = mixC(c, capCol, capA * invS);
+    }
+    const dTie = sdTaperedSeg2D(qx, qy, -0.088, 0.168, 0.088, 0.168, 0.018, 0.018);
+    const tieA = (1.0 - smoothstep(-aa, aa, dTie)) * env;
+    if (tieA > 0.005) {
+      c = mixC(c, pal.tasselLit, tieA * invS);
+    }
+    return { col: c, a: stickA };
+  }
+
   const dPod = smin(
     sdTaperedSeg2D(px, py, -0.25, -0.05, -0.01, -0.06, 0.054, 0.138),
     sdTaperedSeg2D(px, py, -0.01, -0.06,  0.16,  0.01, 0.138, 0.148),
@@ -1309,8 +1465,8 @@ function evalForegroundFx(f, cx, cy) {
         const ringA = (1.0 - smoothstep(-aa, aa, dRing)) * env;
         const starA = (1.0 - smoothstep(-aa, aa, dStars)) * env;
         let c = mixC(pal.sticker, pal.outline, inkA * invO);
-        const ringCol = f.isDusk ? pal.accentLit : f.isSi ? pal.eyeTop : [1.0, 0.88, 0.36];
-        const starCol = f.isDusk ? pal.tagGoldLit : f.isSi ? pal.tagYelLit : [1.0, 0.88, 0.30];
+        const ringCol = f.isDusk ? pal.accentLit : f.isSi ? pal.eyeTop : f.isLing ? pal.accentLit : [1.0, 0.88, 0.36];
+        const starCol = f.isDusk ? pal.tagGoldLit : f.isSi ? pal.tagYelLit : f.isLing ? pal.tasselLit : [1.0, 0.88, 0.30];
         c = mixC(c, ringCol, ringA * invO * 0.90);
         c = mixC(c, starCol, starA * invO);
         return { col: c, a: outerA };
@@ -1503,6 +1659,37 @@ function evalForegroundFx(f, cx, cy) {
           c = mixC(c, [0.99, 0.88, 0.41], (1.0 - smoothstep(-aa, aa, dCore)) * env * invO);
           return { col: c, a: outA };
         }
+      } else if (f.isLing) {
+        const hx = (i === 0 ? 0.72 : -0.68) + 0.07 * Math.sin(ph * TAU);
+        const hy = 1.20 + ph * 0.42;
+        const hs = lerp(0.115, 0.185, Math.sin(ph * PI));
+        const dx = cx - hx, dy = cy - hy;
+        if (Math.abs(dx) > hs * 1.25 + 0.05 || Math.abs(dy) > hs * 1.25 + 0.05) continue;
+        const rot = (i === 0 ? -0.25 : 0.25) + 0.22 * Math.sin(ph * TAU);
+        const ca = Math.cos(rot), sa = Math.sin(rot);
+        const px = (dx * ca + dy * sa) / Math.max(hs, 0.01);
+        const py = (-dx * sa + dy * ca) / Math.max(hs, 0.01);
+        const dMoon = Math.max(Math.hypot(px, py) - 0.74, -(Math.hypot(px - 0.34, py - 0.22) - 0.62));
+        const sx = Math.abs(px - 0.36), sy = Math.abs(py - 0.22);
+        const sz = 0.28;
+        const dStar = Math.min((sx + sy - sz) * 0.707, Math.min(Math.max(sx - sz * 0.26, sy - sz), Math.max(sy - sz * 0.26, sx - sz)));
+        const dAll = Math.min(dMoon, dStar) * hs;
+        const outA = (1.0 - smoothstep(-aa, aa, dAll - 0.028)) * env;
+        if (outA > 0.01) {
+          const invO = 1.0 / Math.max(outA, 1e-4);
+          const inkA = (1.0 - smoothstep(-aa, aa, dAll - 0.013)) * env;
+          let c = mixC(pal.sticker, pal.outline, inkA * invO);
+          const moonA = (1.0 - smoothstep(-aa, aa, dMoon * hs)) * env;
+          if (moonA > 0.005) {
+            const mCol = mixC(pal.accentBase, pal.tasselLit, smoothstep(-0.65, 0.65, py));
+            c = mixC(c, mCol, moonA * invO);
+          }
+          const starA = (1.0 - smoothstep(-aa, aa, dStar * hs)) * env;
+          if (starA > 0.005) {
+            c = mixC(c, [1.0, 0.94, 0.56], starA * invO);
+          }
+          return { col: c, a: outA };
+        }
       } else {
         const hx = (i === 0 ? 0.66 : -0.62) + 0.08 * Math.sin(ph * TAU);
         const hy = 1.14 + ph * 0.46;
@@ -1541,7 +1728,7 @@ function evalForegroundFx(f, cx, cy) {
       const outA = (1.0 - smoothstep(-aa, aa, dz - 0.026)) * env;
       if (outA > 0.01) {
         const inA = (1.0 - smoothstep(-aa, aa, dz)) * env;
-        const zCol = f.isDusk ? [0.10, 0.58, 0.66] : f.isNian ? [0.78, 0.23, 0.18] : f.isSi ? [0.38, 0.54, 0.84] : [0.23, 0.33, 0.72];
+        const zCol = f.isDusk ? [0.10, 0.58, 0.66] : f.isNian ? [0.78, 0.23, 0.18] : f.isSi ? [0.38, 0.54, 0.84] : f.isLing ? [0.36, 0.65, 0.92] : [0.23, 0.33, 0.72];
         return { col: mixC(pal.sticker, zCol, inA / Math.max(outA, 1e-4)), a: outA };
       }
     }
@@ -1554,7 +1741,7 @@ function evalForegroundFx(f, cx, cy) {
     const outA = (1.0 - smoothstep(-aa, aa, d - 0.025)) * f.pose.fxSpark;
     if (outA > 0.01) {
       const inA = (1.0 - smoothstep(-aa, aa, d)) * f.pose.fxSpark;
-      const spCol = f.isDusk ? pal.accentLit : f.isNian ? [0.99, 0.88, 0.41] : f.isSi ? pal.tagYelLit : pal.yelLit;
+      const spCol = f.isDusk ? pal.accentLit : f.isNian ? [0.99, 0.88, 0.41] : f.isSi ? pal.tagYelLit : f.isLing ? pal.tasselLit : pal.yelLit;
       return { col: mixC(pal.sticker, spCol, inA / Math.max(outA, 1e-4)), a: outA };
     }
   }

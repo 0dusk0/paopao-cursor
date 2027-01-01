@@ -36,7 +36,7 @@ export function normalizeSettings(raw = {}) {
   }
   return {
     paopao,
-    teamCount: Math.min(4, Math.max(1, Math.round(Number(raw.teamCount) || 1))),
+    teamCount: Math.min(PAOPAO_LIST.length, Math.max(1, Math.round(Number(raw.teamCount) || 1))),
     team: PAOPAO_LIST.map((_, i) => {
       const row = raw.team?.[i];
       return {

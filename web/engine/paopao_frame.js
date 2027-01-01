@@ -88,6 +88,7 @@ export function preparePaopaoFrame(pose, opts = {}) {
   const isShu  = paopaoIdx === 1;
   const isNian = paopaoIdx === 2;
   const isSi   = paopaoIdx === 3;
+  const isLing = paopaoIdx === 4;
 
   const width = Math.max(16, Math.round(opts.width || 204));
   const height = Math.max(16, Math.round(opts.height || 204));
@@ -232,6 +233,27 @@ export function preparePaopaoFrame(pose, opts = {}) {
       makeCapsule(hornMidR, hornTipR, 0.128, 0.048),
       makeCapsule(lerp3(hornBaseR, hornMidR, 0.40), hornFwdR, 0.128, 0.056),
     ];
+  } else if (isLing) {
+    hornBaseL = add3(hOff, [ 0.25, 0.72, 0.26]);
+    hornMidL  = add3(hOff, [ 0.43 + hw * 0.14, 0.92, 0.16]);
+    hornTipL  = add3(hOff, [ 0.56 + hw * 0.22, 1.13, 0.07]);
+    hornFwdL  = add3(hOff, [ 0.48 + hw * 0.12, 0.99, 0.45]);
+
+    hornBaseR = add3(hOff, [-0.25, 0.72, 0.26]);
+    hornMidR  = add3(hOff, [-0.43 + hw * 0.14, 0.92, 0.16]);
+    hornTipR  = add3(hOff, [-0.56 + hw * 0.22, 1.13, 0.07]);
+    hornFwdR  = add3(hOff, [-0.48 + hw * 0.12, 0.99, 0.45]);
+    hornForkK = 0.052;
+    hornCapsL = [
+      makeCapsule(hornBaseL, hornMidL, 0.180, 0.126),
+      makeCapsule(hornMidL, hornTipL, 0.126, 0.042),
+      makeCapsule(lerp3(hornBaseL, hornMidL, 0.22), hornFwdL, 0.138, 0.044),
+    ];
+    hornCapsR = [
+      makeCapsule(hornBaseR, hornMidR, 0.180, 0.126),
+      makeCapsule(hornMidR, hornTipR, 0.126, 0.042),
+      makeCapsule(lerp3(hornBaseR, hornMidR, 0.22), hornFwdR, 0.138, 0.044),
+    ];
   } else {
     hornBaseL = add3(hOff, [ 0.24, 0.74, 0.28]);
     hornMidL  = add3(hOff, [ 0.41 + hw * 0.15, 0.94, 0.24]);
@@ -261,14 +283,15 @@ export function preparePaopaoFrame(pose, opts = {}) {
 
   const beadJiggle  = clamp(pose.beadJiggle  || 0, 0.0, 0.075);
 
+  // Si wears the loop around the lower horn, below the fork.
   const rHornDir = norm3(sub3(hornMidR, hornBaseR));
   const rTiltAxis = norm3(add3(rHornDir, [charmSwingX * 0.10, 0, -charmSwingZ * 0.08]));
   const rightBeadBasis = basisFromAxis(rTiltAxis, [0, 0, 1]);
   const rightBeadCenter = add3(hornBaseR, mul3s(rHornDir, (isSi ? 0.185 : 0.172) + beadJiggle));
 
   const lHornDir = norm3(sub3(hornMidL, hornBaseL));
-  const leftCordBasis = basisFromAxis(lHornDir, [0, 0, 1]);
-  const leftCordCenter = add3(hornBaseL, mul3s(lHornDir, isDusk ? 0.176 : 0.175));
+  let leftCordBasis = basisFromAxis(lHornDir, [0, 0, 1]);
+  let leftCordCenter = add3(hornBaseL, mul3s(lHornDir, isDusk ? 0.176 : 0.175));
 
   const minOut = lerp(isShu ? 0.28 : isSi ? 0.24 : 0.22, 0.14, longAmt);
   const restOut = isShu ? 0.42 : isSi ? 0.34 : isDusk ? 0.30 : 0.30;
@@ -308,9 +331,9 @@ export function preparePaopaoFrame(pose, opts = {}) {
     knotCap = linkCordCap;
   } else if (isSi) {
     beadCenter = add3(add3(hornBaseL, mul3s(lHornDir, 0.15 + beadJiggle * 0.35)), [0.252, -0.050, 0.028]);
-    leftTagAnchor = add3(beadCenter, mul3s(tagDown, 0.080));
+    leftTagAnchor = add3(beadCenter, mul3s(tagDown, 0.110));
     linkCordCap = makeCapsule(beadCenter, add3(leftTagAnchor, mul3s(tagDown, 0.020)), 0.022, 0.018);
-    knotCap = makeCapsule(beadCenter, add3(beadCenter, [0.001, 0.001, 0.001]), 0.076, 0.076);
+    knotCap = makeCapsule(lerp3(hornBaseL, hornMidL, 0.55), beadCenter, 0.019, 0.016);
   } else {
     leftTagAnchor = add3(leftCordCenter, [0.168, -0.028, -0.020]);
     beadCenter = rightBeadCenter;
@@ -374,36 +397,87 @@ export function preparePaopaoFrame(pose, opts = {}) {
     makeCapsule(pRump, pTailTip, lerp(rRump, 0.310, longAmt), rTailEnd),
   ];
 
-  // Sample the inward face and both long edges after twisting. Shift the rigid
-  // tag, keeping the horn attachment fixed and rebuilding the connecting cord.
-  const body = { pHead, headRad, bodyCap, isSi, isDusk, longAmt, waistCos, waistSin };
-  const length = isDusk ? 0.410 : isNian ? 0.376 : isSi ? 0.370 : 0.456;
-  const halfWidth = isDusk ? 0.072 : isNian ? 0.066 : isSi ? 0.068 : 0.070;
-  for (let pass = 0; pass < 3; pass++) {
-    let clearance = Infinity;
-    for (let i = 0; i <= 8; i++) {
-      const along = 0.004 + length * i / 8;
-      for (let j = -1; j <= 1; j++) {
-        const edge = halfWidth * j;
-        const x = leftTagAnchor[0] + tagDown[0]*along + tagWidthZ[0]*edge - tagNormal[0]*0.014;
-        const y = leftTagAnchor[1] + tagDown[1]*along + tagWidthZ[1]*edge - tagNormal[1]*0.014;
-        const z = leftTagAnchor[2] + tagDown[2]*along + tagWidthZ[2]*edge - tagNormal[2]*0.014;
-        clearance = Math.min(clearance, evalBody(body, x, y, z));
-      }
-    }
-    if (clearance >= 0.014) break;
-    leftTagAnchor[0] += (0.014 - clearance) * 1.25;
-  }
-  linkCordCap = makeCapsule(linkCordCap.a, add3(leftTagAnchor, mul3s(tagDown, 0.020)),
-    linkCordCap.ra, linkCordCap.rb);
-  if (isNian || isShu) knotCap = linkCordCap;
-
   const tailAnchor = pTailTip;
   const tailBackDir = norm3(sub3(pTailTip, pRump));
   const tFwd = mul3s(tailBackDir, -1);
   const tRight = norm3(cross3([0, 1, 0], tFwd));
   const tUp = norm3(cross3(tFwd, tRight));
   const tailBasis = [tRight, tUp, tFwd];
+
+  const body = { pHead, headRad, bodyCap, isSi, isDusk, longAmt, waistCos, waistSin };
+  if (isLing) {
+    // Wrap the exposed bend, normal to the ascending tail segment.
+    const tailAxis = norm3(add3(mul3s(tUp, 0.18), mul3s(tFwd, -0.10)));
+    leftCordCenter = add3(tailAnchor, matMulV(tailBasis, [0, 0.204, -0.324]));
+    leftCordBasis = [tRight, tailAxis, cross3(tRight, tailAxis)];
+    const attach = add3(leftCordCenter, mul3s(tRight, 0.134));
+
+    const gOut = clamp(0.36 + longAmt * 0.36 + charmSwingX * 0.44 - wag * 0.12, 0.22, 0.96);
+    const gBack = clamp(0.18 + charmSwingZ * 0.78 - wag * 0.30, -0.60, 1.05);
+    const gDown = norm3([
+      Math.sin(gOut),
+      -Math.cos(gOut) * Math.cos(gBack),
+      -Math.cos(gOut) * Math.sin(gBack),
+    ]);
+    const gSideZ0 = norm3(cross3(gDown, [1, 0, 0]));
+    const gNorm0 = norm3(cross3(gSideZ0, gDown));
+    const gTw = 0.22 + charmTwist * 0.55;
+    const cg = Math.cos(gTw), sg = Math.sin(gTw);
+    const gNorm = norm3(add3(mul3s(gNorm0, cg), mul3s(gSideZ0, sg)));
+    const gSideZ = norm3(sub3(mul3s(gSideZ0, cg), mul3s(gNorm0, sg)));
+
+    leftTagBasis = [gNorm, mul3s(gDown, -1), gSideZ];
+    leftTagAnchor = add3(attach, matMulV(tailBasis, [0.168, -0.086, 0.108]));
+    // Test the entire gourd and pendant, including the inner side of a tail turn.
+    const lobes = [[0.052, 0.072], [0.102, 0.087], [0.178, 0.104], [0.320, 0.052]];
+    for (let pass = 0; pass < 4; pass++) {
+      let clearance = Infinity;
+      for (const [along, radius] of lobes) {
+        const center = add3(leftTagAnchor, mul3s(gDown, along));
+        clearance = Math.min(clearance, evalBody(body, ...center) - radius,
+          dot3(sub3(center, tailAnchor), tRight) - 0.21 - radius);
+      }
+      if (clearance >= 0.012) break;
+      leftTagAnchor = add3(leftTagAnchor, mul3s(tRight, (0.012 - clearance) * 1.15));
+    }
+
+    const gourdWaist = add3(leftTagAnchor, mul3s(gDown, 0.102));
+    linkCordCap = makeCapsule(attach, gourdWaist, 0.022, 0.020);
+    beadCenter = add3(leftTagAnchor, mul3s(gDown, 0.320));
+    const tasStart = add3(beadCenter, mul3s(gDown, 0.040));
+    const tasDir = norm3([
+      0.34 + charmSwingX * 0.38 - wag * 0.20 + charmTwist * 0.24,
+      -0.64 + Math.abs(charmSwingZ) * 0.14,
+      -0.71 - charmSwingZ * 0.48,
+    ]);
+    const tasTip = add3(tasStart, mul3s(tasDir, 0.280));
+    // Sweep the silk back as it approaches the ground, without a pose threshold.
+    const lift = Math.max(0, 0.062 - tasTip[1]);
+    tasTip[1] += lift;
+    tasTip[2] -= lift * 0.55;
+    knotCap = makeCapsule(tasStart, tasTip, 0.026, 0.030);
+  } else {
+    const length = isDusk ? 0.410 : isNian ? 0.376 : isSi ? 0.370 : 0.456;
+    const halfWidth = isDusk ? 0.072 : isNian ? 0.066 : isSi ? 0.068 : 0.070;
+    for (let pass = 0; pass < 3; pass++) {
+      let clearance = Infinity;
+      for (let i = 0; i <= 8; i++) {
+        const along = 0.004 + length * i / 8;
+        for (let j = -1; j <= 1; j++) {
+          const edge = halfWidth * j;
+          const x = leftTagAnchor[0] + tagDown[0]*along + tagWidthZ[0]*edge - tagNormal[0]*0.014;
+          const y = leftTagAnchor[1] + tagDown[1]*along + tagWidthZ[1]*edge - tagNormal[1]*0.014;
+          const z = leftTagAnchor[2] + tagDown[2]*along + tagWidthZ[2]*edge - tagNormal[2]*0.014;
+          clearance = Math.min(clearance, evalBody(body, x, y, z));
+        }
+      }
+      if (clearance >= 0.014) break;
+      leftTagAnchor[0] += (0.014 - clearance) * 1.25;
+    }
+    linkCordCap = makeCapsule(linkCordCap.a, add3(leftTagAnchor, mul3s(tagDown, 0.020)),
+      linkCordCap.ra, linkCordCap.rb);
+    if (isNian || isShu) knotCap = linkCordCap;
+  }
 
   let tailCap, twinTailFlame;
   if (isShu) {
@@ -530,7 +604,11 @@ export function preparePaopaoFrame(pose, opts = {}) {
   const part2Cam = isSi
     ? toCam(add3(hOff, [0, 0.78, 0.24]))
     : toCam(isShu ? rightBeadCenter : beadCenter);
-  const part2Rad = isSi ? 0.74 * maxScale : (isShu ? 0.34 : 0.24) * maxScale;
+  const part2Rad = isSi ? 0.94 * maxScale : isLing ? 0.14 * maxScale : (isShu ? 0.34 : 0.24) * maxScale;
+
+  const part6Center = isLing
+    ? lerp3(leftCordCenter, knotCap.b, 0.45)
+    : add3(leftTagAnchor, mul3s(tagDown, 0.19));
 
   const partSphCam = [
     toCam(lerp3([0, 0.46, -0.06], [0, 0.85, -0.04], longAmt)),
@@ -539,7 +617,7 @@ export function preparePaopaoFrame(pose, opts = {}) {
     toCam(lerp3(isShu || isSi ? [0, 0.88, -0.10] : [0, 0.82, -0.18], [0, 0.94, -0.34], longAmt)),
     toCam(footCenter),
     toCam(add3(tailAnchor, matMulV(tailBasis, isShu ? [0, 0.14, -0.22] : [0, 0.22, -0.24]))),
-    toCam(add3(leftTagAnchor, mul3s(tagDown, 0.19))),
+    toCam(part6Center),
   ];
   const partSphRad = [
     lerp(0.98, 1.34, longAmt) * maxScale,
@@ -548,7 +626,7 @@ export function preparePaopaoFrame(pose, opts = {}) {
     lerp(isShu || isSi ? 0.62 : 0.80, 0.96, longAmt) * maxScale,
     (footMaxR + 0.05) * maxScale,
     (isShu ? 0.50 : 0.64) * maxScale,
-    0.66 * maxScale,
+    (isLing ? 0.68 : 0.66) * maxScale,
   ];
   const partPadRad = partSphRad.map((r) => r + outlinePadWorld);
   let zBackAll = 1e6;
@@ -584,7 +662,7 @@ export function preparePaopaoFrame(pose, opts = {}) {
     1 / (size * lerp(0.79, 0.48, longAmt)), 0.08 * (1 - longAmt), 0.24 - lift * 0.14];
 
   const customCoat = opts.customCoat ? deriveShadingTriad(opts.customCoat, !isNian) : null;
-  const customAccent = opts.customAccent ? deriveShadingTriad(opts.customAccent, isDusk || isSi) : null;
+  const customAccent = opts.customAccent ? deriveShadingTriad(opts.customAccent, isDusk || isSi || isLing) : null;
   const customEye = opts.customEye ? hexToRgb01(opts.customEye) : null;
 
   return {
@@ -594,6 +672,7 @@ export function preparePaopaoFrame(pose, opts = {}) {
     isShu,
     isNian,
     isSi,
+    isLing,
     pose,
     width,
     height,

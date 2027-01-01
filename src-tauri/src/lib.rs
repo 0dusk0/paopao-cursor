@@ -332,7 +332,8 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let paopao_shu  = MenuItem::with_id(app, "paopao_shu",  "黍泡泡 · Shu",  true, None::<&str>)?;
     let paopao_nian = MenuItem::with_id(app, "paopao_nian", "年泡泡 · Nian", true, None::<&str>)?;
     let paopao_si   = MenuItem::with_id(app, "paopao_si",   "祀泡泡 · Si",   true, None::<&str>)?;
-    let paopao_sub = Submenu::with_items(app, "切换龙泡泡角色", true, &[&paopao_dusk, &paopao_shu, &paopao_nian, &paopao_si])?;
+    let paopao_ling = MenuItem::with_id(app, "paopao_ling", "令泡泡 · Ling", true, None::<&str>)?;
+    let paopao_sub = Submenu::with_items(app, "切换龙泡泡角色", true, &[&paopao_dusk, &paopao_shu, &paopao_nian, &paopao_si, &paopao_ling])?;
 
     let mode_follow = MenuItem::with_id(app, "mode_follow", "跟随鼠标", true, None::<&str>)?;
     let mode_roam   = MenuItem::with_id(app, "mode_roam",   "自由散步", true, None::<&str>)?;
@@ -367,6 +368,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             "paopao_shu"  => { let _ = app.emit("tray_patch", json!({ "paopao": "shu" })); }
             "paopao_nian" => { let _ = app.emit("tray_patch", json!({ "paopao": "nian" })); }
             "paopao_si"   => { let _ = app.emit("tray_patch", json!({ "paopao": "si" })); }
+            "paopao_ling" => { let _ = app.emit("tray_patch", json!({ "paopao": "ling" })); }
             "mode_follow" => { let _ = app.emit("tray_patch", json!({ "behaviorMode": "follow" })); }
             "mode_roam"   => { let _ = app.emit("tray_patch", json!({ "behaviorMode": "roam" })); }
             "mode_stat"   => { let _ = app.emit("tray_patch", json!({ "behaviorMode": "stationary" })); }
