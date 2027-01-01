@@ -119,7 +119,7 @@ npm run preview-sheet
 
 输出产物位于 `docs/grid_{dusk,shu,nian,si}.gif`、`docs/preview_{dusk,shu,nian,si}.png` 以及 `src-tauri/icons/`。
 
-### 5. Linux Wayland 桌面桥接
+### 5. Linux 桌面桥接
 
 #### Arch Linux 与 Hyprland
 
