@@ -54,7 +54,7 @@
 | **Windows (x64 安装版)** | `PaopaoCursor-windows-x64-setup.exe` / `.msi` | 双击向导安装到系统 |
 | **Linux (x64 单文件)** | `PaopaoCursor-linux-x64.AppImage` | 赋予可执行权限（`chmod +x`）后直接运行 |
 | **Linux (Ubuntu / Debian)** | `PaopaoCursor-linux-x64.deb` | `sudo apt install ./PaopaoCursor-linux-x64.deb` |
-| **Linux 便携版** | `PaopaoCursor-linux-x64-portable.tar.gz` | 解压后运行 `./PaopaoCursor`（内含 Hyprland、GNOME 和 KDE 桥接脚本） |
+| **Linux ** | `PaopaoCursor-linux-x64-portable.tar.gz` | 解压后运行 `./PaopaoCursor`（内含 Hyprland、GNOME 和 KDE 桥接脚本） |
 | **macOS (Apple Silicon / Intel)** | `PaopaoCursor-macos-aarch64.dmg` / `x64.dmg` | 挂载后拖入 Applications 即可运行 |
 
 
