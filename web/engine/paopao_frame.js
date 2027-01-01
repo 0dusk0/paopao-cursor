@@ -406,11 +406,11 @@ export function preparePaopaoFrame(pose, opts = {}) {
 
   const body = { pHead, headRad, bodyCap, isSi, isDusk, longAmt, waistCos, waistSin };
   if (isLing) {
-    // Wrap the exposed bend, normal to the ascending tail segment.
-    const tailAxis = norm3(add3(mul3s(tUp, 0.18), mul3s(tFwd, -0.10)));
-    leftCordCenter = add3(tailAnchor, matMulV(tailBasis, [0, 0.204, -0.324]));
+    // The cuff sits where the blue tail emerges from the rump.
+    const tailAxis = mul3s(tFwd, -1);
+    leftCordCenter = add3(tailAnchor, matMulV(tailBasis, [0, 0.012, -0.112]));
     leftCordBasis = [tRight, tailAxis, cross3(tRight, tailAxis)];
-    const attach = add3(leftCordCenter, mul3s(tRight, 0.134));
+    const attach = add3(leftCordCenter, mul3s(tRight, 0.197));
 
     const gOut = clamp(0.36 + longAmt * 0.36 + charmSwingX * 0.44 - wag * 0.12, 0.22, 0.96);
     const gBack = clamp(0.18 + charmSwingZ * 0.78 - wag * 0.30, -0.60, 1.05);
@@ -427,7 +427,7 @@ export function preparePaopaoFrame(pose, opts = {}) {
     const gSideZ = norm3(sub3(mul3s(gSideZ0, cg), mul3s(gNorm0, sg)));
 
     leftTagBasis = [gNorm, mul3s(gDown, -1), gSideZ];
-    leftTagAnchor = add3(attach, matMulV(tailBasis, [0.168, -0.086, 0.108]));
+    leftTagAnchor = add3(attach, matMulV(tailBasis, [0.105, 0.040, -0.040]));
     // Test the entire gourd and pendant, including the inner side of a tail turn.
     const lobes = [[0.052, 0.072], [0.102, 0.087], [0.178, 0.104], [0.320, 0.052]];
     for (let pass = 0; pass < 4; pass++) {

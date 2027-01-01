@@ -235,15 +235,21 @@ test('Si ring stays on the lower horn while the blue bead and Ling pendant stay 
   }
 });
 
-test('Ling threads the exposed tail bend through the loop and ties the cord to its rim', () => {
+test('Ling wears the loop at the tail root with the cord tied to its rim', () => {
   for (const clip of Object.values(CLIPS)) for (let i = 0; i < 12; i++) {
     const f = preparePaopaoFrame(clip.pose(i/12, 'ling'), { paopao: 'ling' });
     const center = sub3(f.leftCordCenter, f.tailAnchor);
     const local = f.tailBasis.map(axis => axis.reduce((sum,x,k) => sum + x*center[k], 0));
-    assert.ok(sdCap(...local, f.tailCap[1]) < -.08);
-    assert.ok(evalBody(f, ...f.leftCordCenter) > .176);
+    assert.ok(sdCap(...local, f.tailCap[0]) < -.08);
+    assert.ok(Math.hypot(...center) < .12);
+    // The loop's center sits inside the root. Check the visible rim instead.
+    for (let j = 0; j < 16; j++) {
+      const a = j * Math.PI / 8;
+      const rim = matMulV(f.leftCordBasis, [.197*Math.cos(a), 0, .197*Math.sin(a)]);
+      assert.ok(evalBody(f, ...add3(f.leftCordCenter, rim)) > .038, clip.en);
+    }
     const tie = sub3(f.linkCordCap.a, f.leftCordCenter);
-    assert.ok(Math.abs(Math.hypot(...tie) - .134) < 1e-6);
+    assert.ok(Math.abs(Math.hypot(...tie) - .197) < 1e-6);
     assert.ok(Math.abs(f.leftCordBasis[1].reduce((sum,x,k) => sum + x*tie[k], 0)) < 1e-6);
   }
 });
