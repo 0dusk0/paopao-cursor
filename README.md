@@ -1,6 +1,6 @@
 # 龙泡泡指针 · Paopao Cursor
 
-夕、黍、年、祀和令，五只龙泡泡可以单独行动，也能结队跟随鼠标。支持 Windows、macOS 和 Linux（Hyprland、GNOME Wayland、KDE Plasma 6、X11），也可在浏览器中预览。
+夕、黍、年、祀和令，五只龙泡泡可以单独行动，也能结队跟随鼠标。原生支持Linux（Hyprland、GNOME Wayland、KDE Plasma 6、X11），也可在浏览器中预览。
 
 
 ---
