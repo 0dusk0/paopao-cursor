@@ -1,18 +1,10 @@
-# 龙泡泡指针 · Paopao Cursor
+# 龙泡泡指针 · Paopao Cursor for Windows
 
-夕、黍、年、祀和令，五只龙泡泡可以单独行动，也能结队跟随鼠标。支持 Windows、macOS 和 Linux（Hyprland、GNOME Wayland、KDE Plasma 6、X11），也可在浏览器中预览。
+[**下载 Windows x64 便携版**](https://github.com/0dusk0/paopao-cursor/releases/tag/windows-v1.0.8) · 需要 Microsoft Edge WebView2 Runtime · [运行与设置](#运行与设置) · [从源码编译](#从源码编译)
 
-## v1.0.8 更新
+## 五角色动作预览
 
-- **令泡泡加入队伍**。金环套在尾巴上，葫芦和流苏随步伐错开摆动。祀泡泡的金珠串恢复到右角根部，另一侧的吊牌保留摆动空间。
-- **队伍扩展到 5 只**。在「偏好设置 → 行为 → 泡泡队伍」中选择数量，队长也算一只。每只都能单独选择角色、活动模式和动作。
-- **快速折返时提前侧移**。转弯时队员拉开间距，停稳后保持队形，减少原地反复转头。
-
----
-
-## 动态展示
-
-| 夕泡泡 · Dusk（默认） | 祀泡泡 · Si（v1.0.7 起） |
+| 夕泡泡 · Dusk（默认） | 祀泡泡 · Si |
 | :---: | :---: |
 | ![夕泡泡动态九宫格](docs/grid_dusk.gif) | ![祀泡泡动态九宫格](docs/grid_si.gif) |
 
@@ -20,182 +12,72 @@
 | :---: | :---: |
 | ![黍泡泡动态九宫格](docs/grid_shu.gif) | ![年泡泡动态九宫格](docs/grid_nian.gif) |
 
-| 令泡泡 · Ling（v1.0.8 起） |
+| 令泡泡 · Ling |
 | :---: |
 | ![令泡泡动态九宫格](docs/grid_ling.gif) |
 
 [下载五角色 GIF 合集](https://github.com/0dusk0/paopao-cursor/releases/download/v1.0.8/PaopaoCursor-1.0.8-gifs.zip)
 
 <details>
-<summary>展开查看五角色 12 宫格全角度高清静态图</summary>
+<summary>展开查看五只龙泡泡的高清多角度预览（每只 12 格）</summary>
 
-* **夕泡泡（Dusk）**：![夕泡泡 12 宫格](docs/preview_dusk.png)
-* **祀泡泡（Si）**：![祀泡泡 12 宫格](docs/preview_si.png)
-* **黍泡泡（Shu）**：![黍泡泡 12 宫格](docs/preview_shu.png)
-* **年泡泡（Nian）**：![年泡泡 12 宫格](docs/preview_nian.png)
-* **令泡泡（Ling）**：![令泡泡 12 宫格](docs/preview_ling.png)
+| 夕泡泡 · Dusk | 祀泡泡 · Si |
+| :---: | :---: |
+| [![夕泡泡多角度预览](docs/preview_dusk.png)](docs/preview_dusk.png) | [![祀泡泡多角度预览](docs/preview_si.png)](docs/preview_si.png) |
+| **黍泡泡 · Shu** | **年泡泡 · Nian** |
+| [![黍泡泡多角度预览](docs/preview_shu.png)](docs/preview_shu.png) | [![年泡泡多角度预览](docs/preview_nian.png)](docs/preview_nian.png) |
+| **令泡泡 · Ling** | |
+| [![令泡泡多角度预览](docs/preview_ling.png)](docs/preview_ling.png) | |
 
 </details>
 
----
+## 运行与设置
 
-## 核心技术特性
+如果已有本分支的便携版，双击 `PaopaoCursor-windows-x64.exe` 即可运行。如果下载的是源码，请先[编译 Windows 版](#从源码编译)。
 
-* **真 3D 透视解析 SDF 双后端渲染（WebGL GPU + CPU 回退）**
-  * 共享同一几何与透视帧求解器（[paopao_frame.js](web/engine/paopao_frame.js)），采用 50–65mm 手办级柔和真透视相机（`camDist = 5.8`），具备自然近大远小、透视等宽像素描边与真实 Fresnel 边缘光；
-  * [paopao_rig_gl.js](web/engine/paopao_rig_gl.js) 复用零 GC uniform 缓冲实现浏览器/WebView 下毫秒级 60–120 FPS；[paopao_rig_cpu.js](web/engine/paopao_rig_cpu.js) 提供纯 JS 无依赖回退与离线渲染能力；
-  * [paopao_rig.js](web/engine/paopao_rig.js) 采用亚像素解析对齐，将小数位移直接注入 SDF 相机中心，慢速滑行零 1px 阶梯抖动、零双线性描边闪烁。
-* **丝滑物理动画与挂饰系统**
-  * **五次 Hermite 惯性化过渡**（[paopao_pose.js](web/engine/paopao_pose.js)）：带速度指数滤波与防过冲限幅，17 套动作无缝衔接；
-  * **二阶临界阻尼转向 + 过弯倾侧 + 光标视线追踪**（[paopao_controller.js](web/engine/paopao_controller.js)）：转向柔顺不突兀，冲刺加速前倾、转弯自然侧倾，眼睛实时跟随光标；
-  * **二阶弹簧钟摆挂饰与珠串物理**：符牌/布条具备 2-DOF 摆角与轴向翻飞扭转，角上珠串具备弹性起伏，子步积分保证 30 / 60 / 120Hz 一致稳定；
-  * **连续动量滚轮翻滚**：快速滚动鼠标滚轮或触控板惯性滚动时，相位连续平滑积分、双向柔和减速，彻底杜绝滚轮鬼畜。
-* **多活动模式与交互体验**
-  * **三种活动模式**：跟随鼠标（36–340px 可调距离，根据朝向和角色大小自动留出光标空间）、自由散步（避让鼠标自主巡游打盹）、原地停驻（四角停靠，靠近可互动）；
-  * **完整 Dashboard 控制面板**：实时 3D 互动舞台、五角色卡片、6 个快捷演示卡、All States 17 动作逐帧预览器（8 方向转盘 + 变速）、自由染色（身体/角尾/瞳色）、12 宫格在线导出、精准点击热点标记与 WebAudio 真实 MP3 音效；
-  * **Linux 原生桌面透明悬浮（Tauri v2）**：全屏透明穿透置顶悬浮窗（`set_ignore_cursor_events(true)`）+ 原生系统托盘（支持一键切换五只龙泡泡与模式），附带适配 GNOME Shell 45–51 的 Wayland D-Bus 扩展 `linux-bridge/gnome-extension/` 与 KDE Plasma 6 KWin 脚本。
+![Windows 控制面板](docs/windows-dashboard.png)
 
----
+### GPU 加速与帧率
 
-## Releases 下载与安装
+在控制面板左下角查看「运行状态」。例如，「桌面 GPU · 60 FPS」表示桌面泡泡正在使用 GPU，每秒实际绘制约 60 帧。偏好设置中的 30、60、120 FPS 是帧率上限。
 
-前往 [GitHub Releases](https://github.com/0dusk0/paopao-cursor/releases) 直接下载对应平台开箱即用的便携包或安装包：
+| 功能 | Windows 版的处理方式 |
+| --- | --- |
+| 启动与渲染 | 优先通过 ANGLE 的 Vulkan 后端运行 WebGL，减少部分设备因编译着色器而长时间黑屏的问题。面板先显示，角色缩略图逐帧加载。 |
+| 空闲与暂停 | 鼠标静止时降低采样频率。暂停或触发全屏自动隐藏时，程序隐藏悬浮窗并停止绘制。 |
+| 多屏与缩放 | 接入或移除显示器、更改分辨率或缩放比例后，程序会重新检查桌面范围并更新鼠标坐标。 |
+| 系统截图 | 使用 `Win + Shift + S` 时，悬浮窗会暂时隐藏，方便选择要截取的窗口。 |
 
-| 平台 | 发行文件 | 说明 |
-| :--- | :--- | :--- |
-| **Windows** | `PaopaoCursor-windows-x64.exe` | **免安装单文件**，下载后直接双击运行（支持系统托盘与全局鼠标追踪） |
-| **Windows (x64 安装版)** | `PaopaoCursor-windows-x64-setup.exe` / `.msi` | 双击向导安装到系统 |
-| **Linux (x64 单文件)** | `PaopaoCursor-linux-x64.AppImage` | 赋予可执行权限（`chmod +x`）后直接运行 |
-| **Linux (Ubuntu / Debian)** | `PaopaoCursor-linux-x64.deb` | `sudo apt install ./PaopaoCursor-linux-x64.deb` |
-| **Linux 便携包** | `PaopaoCursor-linux-x64-portable.tar.gz` | 解压后运行 `./PaopaoCursor`（内含 Hyprland、GNOME 和 KDE 桥接脚本） |
-| **macOS (Apple Silicon / Intel)** | `PaopaoCursor-macos-aarch64.dmg` / `x64.dmg` | 挂载后拖入 Applications 即可运行 |
+<details>
+<summary>显示「桌面 CPU」或动画卡顿怎么办？</summary>
 
+无法识别支持 Vulkan 的硬件渲染器时，程序会切换到 CPU 渲染，并降低实时动画的内部渲染分辨率。导出图片仍保留原分辨率。
 
+如果刚更新过显卡驱动，请从托盘菜单退出程序后重新启动。若仍显示「桌面 CPU」，可以先减少队伍数量。运行中如果 WebGL 上下文暂时丢失，程序会在收到恢复通知后重新启用 GPU。
 
----
+</details>
 
-## 构建方法（从源码编译）
+## 从源码编译
 
-### 1. 环境依赖
+- **构建可执行文件**需要 Rust stable MSVC 工具链、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载和 Windows SDK。
+- **运行前端测试或打包安装程序**还需要 Node.js 18+ 和 npm。
 
-* **Node.js 18+**（运行本地 Web 预览、预览图与 GIF 离线导出）
-* **Rust & Cargo（stable）**（编译 Tauri v2 原生桌面应用）
-* **ffmpeg**（可选，仅在使用 `npm run preview-gif` 导出动态 GIF 时需要）
-* **Linux 系统构建依赖（Ubuntu / Debian）**：
-
-```bash
-sudo apt-get update
-sudo apt-get install -y build-essential curl wget file libssl-dev \
-  libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev
-```
-
-### 2. 浏览器零编译预览
-
-```bash
-git clone git@github.com:0dusk0/paopao-cursor.git
-cd paopao-cursor
-npm run web
-```
-
-启动后在浏览器打开：
-* 控制面板：`http://127.0.0.1:1420/dashboard.html`
-* 全屏悬浮试玩：`http://127.0.0.1:1420/overlay.html`
-
-### 3. 编译 Tauri v2 桌面端可执行文件或安装包
-
-#### Windows x64
-
-使用 Rust stable MSVC 工具链，安装 Visual Studio Build Tools 的「使用 C++ 的桌面开发」组件和 Windows SDK。运行时需要 Microsoft Edge WebView2 Runtime。在项目根目录打开 PowerShell：
+在 `windows` 分支的项目根目录打开 PowerShell，构建并运行桌面版。
 
 ```powershell
-npm test
 cargo build --release --locked --manifest-path src-tauri/Cargo.toml
 .\src-tauri\target\release\paopao-cursor.exe
 ```
 
-关闭控制面板后，泡泡继续运行，面板的 WebView2 资源会释放。左键点击托盘图标可以重新打开面板，右键菜单可退出。按 Alt+Shift+D 暂停或恢复。
+如需运行前端回归测试或生成安装包，可分别执行以下命令。安装包输出到 `src-tauri\target\release\bundle\`。
 
-Windows 桌面版通过 WebView2 的 ANGLE Vulkan 后端加速 WebGL，避开 Direct3D 11 编译大型着色器时的长时间黑屏。面板缩略图逐帧加载。「运行状态」显示桌面悬浮窗每秒实际绘制的帧数和 GPU / CPU 模式。帧率上限可在偏好设置中调整。
-
-如果无法识别硬件 Vulkan 后端，程序会使用 CPU 渲染，并限制实时动画的内部渲染分辨率，导出图片仍保持原分辨率。运行中 WebGL 上下文丢失时会临时使用 CPU，收到恢复事件后重新建立 GPU 资源。
-
-悬浮窗覆盖 Windows 虚拟桌面，每半秒检查一次显示范围。更换显示器或调整缩放后，即使鼠标静止，也会重新计算位置。鼠标静止时降低采样频率，移动时由鼠标钩子唤醒。暂停或全屏自动隐藏后，动画淡出并停止请求新帧。
-
-#### 其他平台和通用打包命令
-
-仅编译本地发布二进制（位于 `src-tauri/target/release/paopao-cursor`）：
-
-```bash
-cd src-tauri
-cargo build --release
-./target/release/paopao-cursor
-```
-
-打包当前平台安装包（`.deb` / `.AppImage` / `.msi` / `.exe` / `.dmg`，输出至 `src-tauri/target/release/bundle/`）：
-
-```bash
-npx -y @tauri-apps/cli@2 build
-```
-
-开发模式热运行：
-
-```bash
-npx -y @tauri-apps/cli@2 dev --no-default-features
-```
-
-### 4. 离线导出动态 GIF 与 12 宫格静态预览图
-
-```bash
-npm run preview-gif
-npm run preview-sheet
-```
-
-输出产物位于 `docs/grid_{dusk,shu,nian,si,ling}.gif`、`docs/preview_{dusk,shu,nian,si,ling}.png` 以及 `src-tauri/icons/`。
-
-### 5. Linux 桌面桥接
-
-#### Arch Linux 与 Hyprland
-
-在 Hyprland 会话的终端内运行。用本地打包命令生成的安装包可直接安装，以下命令从项目根目录执行。
-
-```bash
-sudo pacman -U dist/paopao-cursor-1.0.8-1-x86_64.pkg.tar.zst
-paopao-cursor
-```
-
-也支持在 Arch Linux 上从源码构建。安装依赖 `base-devel rust webkit2gtk-4.1 gtk3 gtk-layer-shell libayatana-appindicator nodejs npm` 后，依次运行 `(cd src-tauri && cargo build --release --locked)` 和 `npm run package:arch`。便携包运行同样依赖 GTK3、WebKitGTK 4.1、`gtk-layer-shell` 和 `libayatana-appindicator`。
-
-- **运行机制**：通过 [Hyprland IPC](https://wiki.hypr.land/ipc/) 获取光标位置及当前工作区的全屏状态；悬浮层基于 GTK3 layer-shell 实现（命名空间为 `paopao-cursor`），无需配置窗口规则，也无需 `root` 或 `input` 组权限。
-- **连接排查**：若控制面板未连接，请确认当前终端已继承 `HYPRLAND_INSTANCE_SIGNATURE`、`WAYLAND_DISPLAY` 和 `XDG_RUNTIME_DIR` 环境变量。若环境中设置过 `GDK_BACKEND=x11`，请改用 `GDK_BACKEND=wayland paopao-cursor` 启动。
-- **全局交互（可选）**：如需启用全局按键与滚轮交互，使用 Hyprland Lua 配置时将下方一行加入 `hyprland.lua`（便携包请将路径替换为解压目录下 `linux-bridge/hyprland/paopao.lua` 的绝对路径）。该脚本会透传鼠标按键与滚轮事件，并绑定 `Alt+Shift+D` 用于暂停或恢复；若快捷键冲突，删除脚本末行即可。
-
-```lua
-dofile("/usr/share/paopao-cursor/linux-bridge/hyprland/paopao.lua")
-```
-
-#### GNOME、KDE 和其他平台
-
-* **GNOME Shell 45–51**：在桌面端控制面板点击「安装 GNOME 扩展」，或手动复制 `linux-bridge/gnome-extension/` 至 `~/.local/share/gnome-shell/extensions/paopao-cursor@local` 后执行 `gnome-extensions enable paopao-cursor@local`（Wayland 首次安装后注销重登生效）。
-* **KDE Plasma 6** 启动时自动载入位置脚本。X11 和 XWayland 能提供的鼠标按键会合并进位置数据。在原生 Wayland 窗口上需要额外启用 [KWin 按键插件](linux-bridge/kwin/buttons/README.md) 才能完整响应按键。
-* **GNOME** 仅在点击安装按钮后写入扩展，不改动全局扩展开关。纯 Wayland 会话需要加载随程序提供的新版扩展，才能让悬浮窗置顶并跟随全局鼠标。已有 XWayland 的会话可用 `GDK_BACKEND=wayland` 显式选择原生 Wayland。Wayland 会话缺少系统托盘服务时，关闭控制面板会退出应用。
-* **macOS** 若滚轮或 Option+Shift+D 无响应，请检查系统的输入监控权限。Windows、macOS 和 KDE Wayland 上自定义标记保留原生指针。
-
-### 6. 回归测试
-```bash
+```powershell
 npm test
-cd src-tauri
-cargo test --locked
-# Linux 完整测试需要 dbus-daemon、Xvfb、xauth
-env -u WAYLAND_DISPLAY xvfb-run -a cargo test --locked -- --include-ignored
+npm run tauri:build
 ```
 
+## 致谢与许可
 
+桌面交互灵感来自 Bitan Paul（[@bitan_builds](https://x.com/bitan_builds)）的 *Cat Cursor*。年泡泡与黍泡泡的造型及实现参考了 [leaf0329/longpaopao-cursor](https://github.com/leaf0329/longpaopao-cursor)。
 
-
----
-
-## 致谢与声明
-
-* 桌面光标伴侣交互创意来源致敬 Bitan Paul（[@bitan_builds](https://x.com/bitan_builds)）的 *Cat Cursor* 概念，以及社区各开源原生实现带来的性能优化思路。
-* 年泡泡与黍泡泡造型及参考实现来源：[leaf0329/longpaopao-cursor](https://github.com/leaf0329/longpaopao-cursor)（`git@github.com:leaf0329/longpaopao-cursor.git`）。
-* 本项目为纯个人兴趣制作的**非商业同人开源小工具**，形象原型灵感源自《明日方舟》与《明日方舟：终末地》岁家龙泡泡（夕泡泡、黍泡泡、年泡泡、祀泡泡、令泡泡）相关设定，相关角色版权归原版权方所有；代码部分采用 MIT License 开源。
+本项目是非商业同人作品，角色灵感来自《明日方舟》与《明日方舟：终末地》，相关角色版权归原版权方所有。代码采用 [MIT 许可证](LICENSE)。

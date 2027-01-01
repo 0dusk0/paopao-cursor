@@ -15,6 +15,7 @@ const canvases = [paopaoCanvas];
 const markCtx = markCanvas.getContext('2d');
 
 const isTauri = store.isTauri;
+const windowsDesktop = isTauri && /Windows/i.test(globalThis.navigator?.userAgent);
 if (!isTauri) {
   document.body.classList.add('browser-preview');
   const btn = document.getElementById('hud-paopao');
@@ -73,6 +74,32 @@ function resumeIfVisible(cfg) {
   requestAnimationFrame(tick);
 }
 let lastFlags = '';
+let arrowKey = '';
+let nativeArrow = false;
+let arrowQueue = Promise.resolve();
+
+// Only update the native cursor when its appearance or visibility changes.
+function syncArrow(cfg, enabled) {
+  if (!windowsDesktop) return;
+  const ink = cfg.markInk?.[cfg.mark] || null;
+  const size = Math.min(42, Math.round(28 * Math.sqrt(cfg.sizePct / 100) * cfg.markSize));
+  const key = enabled && cfg.mark !== 'own' ? JSON.stringify([cfg.mark, cfg.paopao, ink, size]) : '';
+  if (key === arrowKey) return;
+  arrowKey = key;
+  arrowQueue = arrowQueue.then(async () => {
+    if (key !== arrowKey) return;
+    let pixels = null;
+    if (key) {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 48;
+      const ctx = canvas.getContext('2d');
+      ClickMark.draw(ctx, { x: 24, y: 24, size, mark: cfg.mark, paopao: cfg.paopao, ink });
+      pixels = Array.from(ctx.getImageData(0, 0, 48, 48).data);
+    }
+    nativeArrow = await store.invoke('set_windows_arrow', { pixels });
+  }).catch(() => { nativeArrow = false; });
+}
+
 function syncCursor(cfg) {
   if (!isTauri) return;
   const flags = {
@@ -80,6 +107,7 @@ function syncCursor(cfg) {
     keepPointer: cfg.mark === 'own',
     hotkey: cfg.hotkey,
   };
+  syncArrow(cfg, flags.enabled);
   const key = JSON.stringify(flags);
   if (key === lastFlags) return;
   lastFlags = key;
@@ -208,7 +236,7 @@ if (isTauri) {
 }
 
 function drawClickMark(nowMs, cfg, visible) {
-  const showMark = visible && cfg.mark !== 'own';
+  const showMark = visible && !nativeArrow && cfg.mark !== 'own';
   markCanvas.style.opacity = showMark ? '1' : '0';
   if (!showMark) return;
 

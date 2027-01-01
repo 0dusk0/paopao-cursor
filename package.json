@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Paopao Cursor",
   "scripts": {
-    "test": "node --test tests",
+    "test": "node --test",
     "web": "node scripts/dev-server.mjs",
     "preview-sheet": "node scripts/generate-previews.mjs",
     "preview-gif": "node scripts/generate-gifs.mjs",

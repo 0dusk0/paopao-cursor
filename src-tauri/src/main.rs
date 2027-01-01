@@ -3,6 +3,10 @@
 fn main() {
     #[cfg(target_os = "windows")]
     {
+        if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--paopao-cursor-owner")) {
+            paopao_cursor_lib::windows_cursor::own_arrow();
+            return;
+        }
         // Select ANGLE before either WebView2 environment is created. The
         // D3D11 compiler can take minutes to inline the SDF shader.
         let key = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";

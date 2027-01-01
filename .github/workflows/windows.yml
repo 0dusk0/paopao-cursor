@@ -1,0 +1,72 @@
+name: Windows x64
+
+on:
+  push:
+    branches: [windows]
+    tags: ['windows-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test
+
+  build:
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/windows-v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/windows')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build portable executable
+        run: |
+          cargo build --release --locked --manifest-path src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item src-tauri/target/release/paopao-cursor.exe PaopaoCursor-windows-x64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: PaopaoCursor-windows-x64.exe
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/windows-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+      - name: Publish Windows release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum PaopaoCursor-windows-x64.exe > SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          ## 龙泡泡指针 · Windows x64
+
+          下载 **PaopaoCursor-windows-x64.exe**，双击即可运行。需要 Microsoft Edge WebView2 Runtime。升级前请从托盘菜单退出旧版。
+
+          - 优先使用 Vulkan 加速 WebGL，控制面板显示桌面动画的实时帧率。
+          - 支持五只泡泡组队、多屏定位及龙爪印和圆点指针。
+          - 暂停和系统截图时隐藏悬浮窗，改善自动隐藏任务栏的使用体验。
+
+          按 Alt + Shift + D 暂停或恢复。完整说明见 [Windows 分支](https://github.com/0dusk0/paopao-cursor/tree/windows)。
+          NOTES
+          gh release create "$GITHUB_REF_NAME" PaopaoCursor-windows-x64.exe SHA256SUMS.txt \
+            --verify-tag --latest=false --title "龙泡泡指针 · Windows x64 ${GITHUB_REF_NAME#windows-}" --notes-file notes.md

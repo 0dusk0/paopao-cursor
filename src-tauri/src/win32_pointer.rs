@@ -27,7 +27,8 @@ pub(crate) fn virtual_screen() -> (i32, i32, i32, i32) {
             GetSystemMetrics(SM_XVIRTUALSCREEN),
             GetSystemMetrics(SM_YVIRTUALSCREEN),
             GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1),
-            GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1),
+            // Leave the shell an activation strip and avoid a fullscreen HWND.
+            (GetSystemMetrics(SM_CYVIRTUALSCREEN) - 3).max(1),
         )
     }
 }
@@ -85,6 +86,73 @@ fn listen(app: AppHandle) {
     }
 }
 
+fn capture_process(pid: u32) -> bool {
+    use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::*};
+    if pid == 0 { return false; }
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() { return false; }
+        let mut path = [0u16; 1024];
+        let mut len = path.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len);
+        CloseHandle(process);
+        if ok == 0 { return false; }
+        let path = String::from_utf16_lossy(&path[..len as usize]);
+        matches!(path.rsplit('\\').next().unwrap_or("").to_ascii_lowercase().as_str(),
+            "screenclippinghost.exe" | "snippingtool.exe" | "screensketch.exe")
+    }
+}
+
+// Some Windows builds display the snipping surface without activating it.
+unsafe extern "system" fn check_capture_window(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    result: isize,
+) -> i32 {
+    use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    if IsWindowVisible(hwnd) == 0 || GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST == 0 {
+        return 1;
+    }
+    let mut pid = 0;
+    let mut rect = RECT::default();
+    GetWindowThreadProcessId(hwnd, &mut pid);
+    if pid == std::process::id() || GetWindowRect(hwnd, &mut rect) == 0
+        || rect.right - rect.left < 200 || rect.bottom - rect.top < 100 || !capture_process(pid)
+    {
+        return 1;
+    }
+    let mut cloaked = 0u32;
+    DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED as u32, (&mut cloaked as *mut u32).cast(), 4);
+    if cloaked != 0 { return 1; }
+    *(result as *mut bool) = true;
+    0
+}
+
+fn capture_active(pid: u32) -> bool {
+    use std::cell::Cell;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+    thread_local! {
+        static FOREGROUND: Cell<(u32, bool)> = const { Cell::new((0, false)) };
+        static UNTIL: Cell<Option<Instant>> = const { Cell::new(None) };
+        static TOPMOST: Cell<(Instant, bool)> = Cell::new((Instant::now(), false));
+    }
+    let down = |key: u16| unsafe { GetAsyncKeyState(key as i32) < 0 };
+    if down(VK_SNAPSHOT) || ((down(VK_LWIN) || down(VK_RWIN)) && down(VK_SHIFT) && down(VK_S)) {
+        UNTIL.set(Some(Instant::now() + Duration::from_millis(1200)));
+    }
+    if FOREGROUND.get().0 != pid {
+        FOREGROUND.set((pid, capture_process(pid)));
+    }
+    if FOREGROUND.get().1 || UNTIL.get().is_some_and(|end| end > Instant::now()) {
+        return true;
+    }
+    let (next, active) = TOPMOST.get();
+    if Instant::now() < next { return active; }
+    let mut found = false;
+    unsafe { EnumWindows(Some(check_capture_window), (&mut found as *mut bool) as isize); }
+    TOPMOST.set((Instant::now() + Duration::from_millis(250), found));
+    found
+}
+
 pub fn sample_once() -> Option<PointerPayload> {
     unsafe {
         let mut pt = POINT::default();
@@ -104,13 +172,18 @@ pub fn sample_once() -> Option<PointerPayload> {
         let fg = GetForegroundWindow();
         let mut pid = 0;
         let mut rc = RECT::default();
+        let monitor = GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mut info) != 0;
         let fullscreen = !fg.is_null()
             && fg != GetShellWindow()
             && fg != GetDesktopWindow()
             && GetWindowThreadProcessId(fg, &mut pid) != 0
             && pid != std::process::id()
+            // Auto-hide leaves only a thin taskbar strip. The invisible resize
+            // borders of a maximized window can extend beyond that strip.
+            && !(IsZoomed(fg) != 0
+                && GetWindowLongW(fg, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION)
             && GetWindowRect(fg, &mut rc) != 0
-            && GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mut info) != 0
+            && monitor
             && rc.left <= info.rcMonitor.left
             && rc.top <= info.rcMonitor.top
             && rc.right >= info.rcMonitor.right
@@ -128,7 +201,8 @@ pub fn sample_once() -> Option<PointerPayload> {
             origin_y: y as f64,
             width: width as f64,
             height: height as f64,
-            covered: false,
+            // A secondary display's taskbar can lie inside the virtual desktop.
+            covered: capture_active(pid) || (monitor && pt.y >= info.rcMonitor.bottom - 3),
             buttons,
             wheel: 0.0,
             fullscreen,

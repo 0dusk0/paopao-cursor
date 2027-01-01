@@ -1,6 +1,8 @@
 #[cfg(target_os = "linux")]
 mod gnome;
 mod pointer;
+#[cfg(target_os = "windows")]
+pub mod windows_cursor;
 #[cfg(target_os = "linux")]
 mod x11_state;
 
@@ -23,6 +25,7 @@ struct AppRuntimeState {
 
 #[tauri::command]
 fn sync_runtime_flags(
+    _app: AppHandle,
     state: State<'_, AppRuntimeState>,
     enabled: bool,
     keep_pointer: bool,
@@ -30,6 +33,24 @@ fn sync_runtime_flags(
 ) {
     let hide_os_cursor = enabled && !keep_pointer;
     pointer::forward_gnome_flags(&state.bridge, hide_os_cursor, hotkey);
+    #[cfg(target_os = "windows")]
+    if let Some(win) = _app.get_webview_window("overlay") {
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        if let Ok(hwnd) = win.hwnd() {
+            unsafe {
+                ShowWindow(hwnd.0, if enabled { SW_SHOWNOACTIVATE } else { SW_HIDE });
+            }
+        }
+    }
+}
+
+#[tauri::command]
+async fn set_windows_arrow(pixels: Option<Vec<u8>>) -> bool {
+    #[cfg(target_os = "windows")]
+    return tauri::async_runtime::spawn_blocking(move || windows_cursor::set_arrow(pixels))
+        .await.unwrap_or(false);
+    #[cfg(not(target_os = "windows"))]
+    { let _ = pixels; false }
 }
 
 #[tauri::command]
@@ -289,9 +310,8 @@ fn setup_overlay_native(overlay: &tauri::WebviewWindow) {
         unsafe {
             SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE);
         }
-        let _ = overlay.show();
         unsafe {
-            // Tao reapplies its styles when showing the window. Add TOOLWINDOW afterward.
+            // The first runtime snapshot decides whether the overlay should be shown.
             let styles = GetWindowLongW(hwnd, GWL_EXSTYLE);
             SetWindowLongW(hwnd, GWL_EXSTYLE, styles | WS_EX_TOOLWINDOW as i32);
             SetWindowPos(
@@ -446,6 +466,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             sync_runtime_flags,
+            set_windows_arrow,
             overlay_ready,
             get_bridge_status,
             install_gnome_extension,
