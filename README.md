@@ -33,8 +33,8 @@
 * **真 3D 透视解析 SDF 双后端渲染（WebGL GPU + CPU 回退）**
   * 共享同一几何与透视帧求解器（[paopao_frame.js](web/engine/paopao_frame.js)），采用 50–65mm 手办级柔和真透视相机（`camDist = 5.8`），具备自然近大远小、透视等宽像素描边与真实 Fresnel 边缘光；
   * [paopao_rig_gl.js](web/engine/paopao_rig_gl.js) 复用零 GC uniform 缓冲实现浏览器/WebView 下毫秒级 60–120 FPS；[paopao_rig_cpu.js](web/engine/paopao_rig_cpu.js) 提供纯 JS 无依赖回退与离线渲染能力；
-  * [paopao_rig.js](web/engine/paopao_rig.js) 采用**亚像素解析对齐**，将小数位移直接注入 SDF 相机中心，慢速滑行零 1px 阶梯抖动、零双线性描边闪烁。
-* **丝滑物理动画与二阶弹簧挂饰系统**
+  * [paopao_rig.js](web/engine/paopao_rig.js) 采用亚像素解析对齐，将小数位移直接注入 SDF 相机中心，慢速滑行零 1px 阶梯抖动、零双线性描边闪烁。
+* **丝滑物理动画与挂饰系统**
   * **五次 Hermite 惯性化过渡**（[paopao_pose.js](web/engine/paopao_pose.js)）：带速度指数滤波与防过冲限幅，17 套动作无缝衔接；
   * **二阶临界阻尼转向 + 过弯倾侧 + 光标视线追踪**（[paopao_controller.js](web/engine/paopao_controller.js)）：转向柔顺不突兀，冲刺加速前倾、转弯自然侧倾，眼睛实时跟随光标；
   * **二阶弹簧钟摆挂饰与珠串物理**：符牌/布条具备 2-DOF 摆角与轴向翻飞扭转，角上珠串具备弹性起伏，子步积分保证 30 / 60 / 120Hz 一致稳定；
