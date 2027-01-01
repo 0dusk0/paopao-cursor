@@ -74,21 +74,31 @@ function passingSide(head, next, input, bounds, gap) {
 // Resolve the whole line together. Moving one follower out of a collision
 // can close the gap on its other side, especially during a reversal.
 function separate(members, controllers, modes, head, bounds, gap, turn) {
-  const radii = controllers.map(c => gap * (0.5 + turn * (0.145 + 0.035 * Math.abs(Math.sin(c.facingYaw)))));
-  const movable = i => i > head && modes[i] === 'follow';
+  const roaming = modes.includes('roam');
+  const radii = controllers.map((c, i) => {
+    // Shu and Si have a larger projected body in preparePaopaoFrame.
+    const large = ['shu', 'si'].includes(members[i].paopao);
+    const radius = gap * 0.5 * (roaming && large ? 0.345 / 0.32 : 1);
+    return modes[i] === 'follow'
+      ? radius + gap * turn * (0.145 + 0.035 * Math.abs(Math.sin(c.facingYaw)))
+      : radius;
+  });
+  const follower = i => i > head && modes[i] === 'follow';
+  const movable = i => modes[i] === 'roam' || follower(i);
   function push(i, nx, ny, distance) {
     const p = members[i], ctrl = controllers[i];
     ctrl.posX = p.x = clamp(p.x + nx * distance, bounds.minX, bounds.maxX);
     ctrl.posY = p.y = clamp(p.y + ny * distance, bounds.minY, bounds.maxY);
     if (distance < 0) return;
     const inward = Math.min(0, ctrl.velX * nx + ctrl.velY * ny);
+    if (inward < 0 && modes[i] === 'roam') ctrl.avoidRoamContact(nx, ny, bounds, gap);
     ctrl.velX -= inward * nx;
     ctrl.velY -= inward * ny;
   }
-  for (let pass = 0; pass < 16; pass++) {
+  for (let pass = 0; pass < (roaming ? 40 : 16); pass++) {
     let clear = true;
     for (let i = members.length - 1; i > 0; i--) {
-      let adjacent = movable(i);
+      let adjacent = follower(i);
       for (let j = i - 1; j >= 0; j--) {
         if (!movable(i) && !movable(j)) continue;
         const dx = members[i].x - members[j].x, dy = members[i].y - members[j].y;
@@ -101,13 +111,37 @@ function separate(members, controllers, modes, head, bounds, gap, turn) {
         const limit = linked && pass < 12 && dist > gap * 1.65 + 0.1 ? gap * 1.65 : clearance;
         if (limit === clearance && dist >= clearance - 0.1) continue;
         clear = false;
-        const nx = dist ? dx / dist : 0, ny = dist ? dy / dist : 1;
+        // Break symmetry after resizing several pets into the same corner.
+        const angle = (i * 5 + j) * 2.4;
+        const nx = dist ? dx / dist : Math.cos(angle), ny = dist ? dy / dist : Math.sin(angle);
         const correction = (limit - dist) / (movable(i) && movable(j) ? 2 : 1);
         if (movable(i)) push(i, nx, ny, correction);
         if (movable(j)) push(j, -nx, -ny, correction);
       }
     }
     if (clear) break;
+  }
+  if (!roaming) return;
+  // A wall can block both corrections along the contact normal. Search for
+  // the nearest clear direction only when the iterative solver is stuck.
+  for (let i = 0; i < members.length; i++) {
+    if (modes[i] !== 'roam') continue;
+    const p = members[i];
+    const free = (x, y) => members.every((q, j) => i === j ||
+      Math.hypot(x - q.x, y - q.y) >= radii[i] + radii[j] - 0.25);
+    if (free(p.x, p.y)) continue;
+    search: for (let k = 1; k <= 24; k++) {
+      for (let a = 0; a < 24; a++) {
+        const nx = Math.cos(a * TAU / 24), ny = Math.sin(a * TAU / 24);
+        const d = gap * k / 8;
+        const x = clamp(p.x + nx * d, bounds.minX, bounds.maxX);
+        const y = clamp(p.y + ny * d, bounds.minY, bounds.maxY);
+        if (free(x, y)) {
+          push(i, nx, ny, d);
+          break search;
+        }
+      }
+    }
   }
 }
 
@@ -123,7 +157,7 @@ export class PaopaoTeam {
 
   update(dt, input, cfg) {
     const members = [];
-    const gap = (cfg.boxSizePx || 204) * 0.72;
+    const gap = (cfg.boxSizePx || 204 * (cfg.sizePct ?? 100) / 100) * 0.72;
     let headIndex = -1;
     const slots = [];
     const obstacles = [];
@@ -177,7 +211,7 @@ export class PaopaoTeam {
         } else this.stillTime += dt;
         slots.push(out);
       }
-      if (!teamTarget && i && mode !== 'stationary' && members.some(p => Math.hypot(p.x - out.x, p.y - out.y) < gap * 0.86)) {
+      if (!teamTarget && i && follows && members.some(p => Math.hypot(p.x - out.x, p.y - out.y) < gap * 0.86)) {
         const free = slot(anchor, members, input, cfg.bounds, gap, ctrl);
         const blend = 1 - Math.exp(-dt * 14);
         ctrl.posX = out.x += (free.x - out.x) * blend;
@@ -186,7 +220,9 @@ export class PaopaoTeam {
       obstacles.push(teamTarget ?? out);
       members.push({ ...out, paopao });
     }
-    if (slots.length > 1) separate(members, this.controllers, this.modes, headIndex, cfg.bounds, gap, this.turn);
+    if (members.length > 1 && (slots.length > 1 || this.modes.includes('roam'))) {
+      separate(members, this.controllers, this.modes, headIndex, cfg.bounds, gap, slots.length > 1 ? this.turn : 0);
+    }
     this.headIndex = headIndex;
     if (slots.length < 2) {
       this.trail.length = 0;

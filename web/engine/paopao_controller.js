@@ -144,6 +144,21 @@ export class PaopaoController {
     this._turnDirLock = 0;
   }
 
+  avoidRoamContact(nx, ny, bounds, gap) {
+    if (this._roamState !== 'stroll') return;
+    const dx = this._roamTargetX - this.posX, dy = this._roamTargetY - this.posY;
+    // Only redirect head-on approaches. Glancing contacts already slide.
+    if (dx * nx + dy * ny >= -0.85 * Math.hypot(dx, dy)) return;
+    for (const side of [1, -1]) {
+      const x = clamp(this.posX - side * ny * gap, bounds.minX, bounds.maxX);
+      const y = clamp(this.posY + side * nx * gap, bounds.minY, bounds.maxY);
+      if (Math.hypot(x - this.posX, y - this.posY) < gap * 0.4) continue;
+      this._roamTargetX = x;
+      this._roamTargetY = y;
+      return;
+    }
+  }
+
   onBehaviorModeChanged(nextMode, bounds) {
     this._chaseTime = this._closeTimer = this._dragHoldTimer = 0;
     this._zoomingLatch = false;
@@ -435,6 +450,11 @@ export class PaopaoController {
       this._wasMoving = moving;
       if (!moving && this._dragHoldTimer <= 0) this._advanceSleep(dt, actionOn('rest'));
     } else if (behavior === BehaviorMode.FreeRoam) {
+      // Size changes can move the desktop margins while a pet is resting.
+      this.posX = clamp(this.posX, bounds.minX, bounds.maxX);
+      this.posY = clamp(this.posY, bounds.minY, bounds.maxY);
+      this._roamTargetX = clamp(this._roamTargetX, bounds.minX, bounds.maxX);
+      this._roamTargetY = clamp(this._roamTargetY, bounds.minY, bounds.maxY);
       this._dragHoldTimer = 0;
       this._roamCooldown = Math.max(0, this._roamCooldown - dt);
       const curTooClose = distToRawCur < 155;
