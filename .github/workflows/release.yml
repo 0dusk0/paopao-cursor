@@ -37,6 +37,8 @@ jobs:
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -50,7 +52,7 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev dbus xvfb xauth
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev dbus xvfb xauth rpm
 
       - name: Test frontend and desktop bridge
         if: matrix.id == 'linux-x64'
@@ -90,12 +92,15 @@ jobs:
           for f in src-tauri/target/release/bundle/appimage/*.AppImage; do
             if [ -f "$f" ]; then cp "$f" release-assets/PaopaoCursor-linux-x64.AppImage; fi
           done
-          mkdir -p staging/PaopaoCursor-linux-x64
-          cp src-tauri/target/release/paopao-cursor staging/PaopaoCursor-linux-x64/PaopaoCursor
-          chmod +x staging/PaopaoCursor-linux-x64/PaopaoCursor
-          cp -r linux-bridge staging/PaopaoCursor-linux-x64/
-          cp README.md LICENSE staging/PaopaoCursor-linux-x64/
-          tar -czf release-assets/PaopaoCursor-linux-x64-portable.tar.gz -C staging PaopaoCursor-linux-x64
+          for f in src-tauri/target/release/bundle/rpm/*.rpm; do
+            if [ -f "$f" ]; then cp "$f" release-assets/PaopaoCursor-linux-x64.rpm; fi
+          done
+          docker run --rm -v "$PWD:/work" -w /work archlinux:base-devel bash -ec '
+            pacman -Syu --noconfirm --needed nodejs
+            useradd -m -u "$(stat -c %u /work)" builder
+            runuser -u builder -- node scripts/package-linux.mjs --arch
+          '
+          cp dist/*.pkg.tar.zst dist/*-portable.tar.gz release-assets/
           ls -lh release-assets
 
       - name: Collect macOS packages
@@ -119,6 +124,7 @@ jobs:
         with:
           name: assets-${{ matrix.id }}
           path: release-assets/*
+          if-no-files-found: error
 
   publish:
     needs: build
@@ -126,80 +132,30 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: all-assets
           merge-multiple: true
 
       - name: Generate checksums and release notes
+        env:
+          INPUT_TAG: ${{ inputs.tag || 'v1.0.7' }}
         shell: bash
         run: |
-          TAG="${GITHUB_REF_NAME}"
-          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
-            TAG="${{ inputs.tag || 'v1.0.7' }}"
+          TAG="$GITHUB_REF_NAME"
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            TAG="$INPUT_TAG"
           fi
-          echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
+          [[ "$TAG" == "v$(node -p "require('./package.json').version")" ]]
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
           (cd all-assets && sha256sum * > SHA256SUMS.txt)
           cat <<'EOF' > release-notes.md
-          # 龙泡泡桌面指针 · Paopao Cursor __TAG__
+          ## 更新
 
-          跨平台桌面光标伴侣应用，支持 **夕泡泡（Dusk，默认）**、**黍泡泡（Shu）**、**年泡泡（Nian）** 与 **祀泡泡（Si）** 四只岁家龙泡泡实时热切换。采用真 3D 透视解析 SDF 渲染（WebGL GPU + CPU 自动回退）、无遮罩全屏透明穿透悬浮窗与全局鼠标追踪，纯离线单文件开箱即用。
-
-          ---
-
-          ## 本次更新
-
-          * 修复 GNOME Wayland 下中键与右键映射反转的问题（右键扑跳、中键拉长豆）。请更新随应用提供的 GNOME 扩展，更新后需注销并重新登录生效。
-          * 保留 v1.0.5 的原生 GNOME Wayland 悬浮窗置顶、点击穿透及指针坐标对齐改进。
-
-          ## 核心特性
-
-          * **真 3D 透视解析 SDF 双后端渲染**：50–65mm 手办级柔和真透视、透视等宽像素描边与暖白贴纸外框、柔和 3D 光影与 Fresnel 边缘光，亚像素平滑位移零抖动，支持 30 / 60 / 120 FPS 刷新率调节。
-          * **丝滑物理动画与二阶弹簧挂饰**：五次 Hermite 惯性化无缝衔接 17 套动作；二阶临界阻尼转向、过弯倾侧与实时视线追踪；符牌/布条 2-DOF 弹簧摆动与珠串起伏；连续动量滚轮翻滚不鬼畜。
-          * **零遮罩透明悬浮与全局跟随**：
-            * **Windows**：虚拟全屏置顶透明穿透悬浮窗 + 原生 Win32 全局鼠标/按键追踪与全屏检测；
-            * **Linux**：兼容 GNOME Wayland / KDE Plasma 6 / X11 与 NVIDIA 驱动，Override-Redirect 无遮罩透明穿透、支持手动启用 GNOME Shell 扩展、KWin 脚本与 XInput2 追踪；
-            * **macOS**：全工作区透明置顶悬浮窗 + CoreGraphics 全局指针追踪。
-          * **完整控制面板与个性化**：实时 3D 互动舞台、三种活动模式（跟随鼠标 / 自由散步 / 原地停驻）、自由染色（毛色 / 角尾 / 瞳色）、12 宫格导出、全部 17 动作 8 方向逐帧预览器、点击热点标记（系统指针 / 龙爪印 / 圆点）与 WebAudio 互动音效。
-          * **纯离线完整内嵌**：默认启用 Tauri `custom-protocol`，全部前端界面、WebGL 着色器与音效资产内嵌于可执行文件中，双击即可运行，无需任何本地服务。
-
-          ---
-
-          ## 四角色专属特效与造型
-
-          | 角色 | 开心蹦跳特效 | 涡轮冲刺拖尾 | 专属酣睡道具 | 造型亮点 |
-          | :--- | :--- | :--- | :--- | :--- |
-          | **夕泡泡 · Dusk** | 浮空小**阿咬**（圆顶垂吻、三暖晕白点、口水丝、白胸蓝纹、青红脊边） | 青墨流金笔锋 | 展开式**山水画卷** | 深灰毛色、青色龙角背刺、红绳中国结符牌、身躯真 3D **香槟金阳刻回纹** |
-          | **祀泡泡 · Si** | 轻旋五瓣**红梅**（渐变粉瓣、金黄花蕊） | 冰青墨韵流光 | 怀抱**小南瓜** | 暖白圆润体型、渐变墨灰角尾、灵动弯青眉、金珠环与蓝黄双色挂牌 |
-          | **黍泡泡 · Shu** | 粉红**爱心** | 柔彩飘带 | 怀抱**金黄稻穗** | 瓷白身躯、黄蓝渐变龙角、13 颗白玉珠环、稻田格腰纹与朱红金边挂牌 |
-          | **年泡泡 · Nian** | 跃动**小红火苗** | 烈焰尾迹 | 怀抱**红辣椒** | 朱红龙角背刺与双焰尾、360° 朱红白回纹腰带、金红印章牌与流口水酣睡 |
-
-          ---
-
-          ## 下载与安装
-
-          | 平台 | 发行文件 | 使用方式 |
-          | :--- | :--- | :--- |
-          | **Windows (x64 免安装便携版)** | `PaopaoCursor-windows-x64.exe` | **推荐**，免安装单文件，下载后直接双击运行 |
-          | **Windows (x64 安装包)** | `PaopaoCursor-windows-x64-setup.exe` / `.msi` | 双击向导安装到系统 |
-          | **Linux (x64 单文件)** | `PaopaoCursor-linux-x64.AppImage` | `chmod +x` 赋予执行权限后直接运行 |
-          | **Linux (Debian / Ubuntu)** | `PaopaoCursor-linux-x64.deb` | `sudo apt install ./PaopaoCursor-linux-x64.deb` |
-          | **Linux (绿色便携包)** | `PaopaoCursor-linux-x64-portable.tar.gz` | 解压后运行 `./PaopaoCursor`（附带 GNOME/KDE 桥接脚本） |
-          | **macOS (Apple Silicon)** | `PaopaoCursor-macos-aarch64.dmg` | 挂载镜像后拖入 Applications 运行 |
-          | **macOS (Intel)** | `PaopaoCursor-macos-x64.dmg` | 挂载镜像后拖入 Applications 运行 |
-          | **校验文件** | `SHA256SUMS.txt` | 各平台发行包 SHA-256 校验值 |
-
-          ---
-
-          ## 使用提示
-
-          * 启动后桌面立即显示透明置顶龙泡泡并打开控制面板；点击关闭控制面板将最小化到系统托盘继续在桌面陪伴。
-          * **右键系统托盘图标**（左键点击可重新打开控制面板）可随时切换角色、活动模式（跟随鼠标 / 自由散步 / 原地停驻）、触发演示动作（开心蹦跳 / 拉长豆 / 眩晕 / 睡觉）或暂停/退出。
-          * **桌面互动**：左/右键点击扑跳、按住拖动前推、滚动滚轮连续翻滚、中键触发拉长豆、轻柔左右轻抚触发开心特效、快速剧烈晃动触发蚊香眼眩晕、静置片刻自动打盹进入专属酣睡。
-          * **GNOME Wayland** 请在控制面板点击「安装 GNOME 扩展」。首次安装可能需要注销后重新登录。未加载扩展时，XWayland 的鼠标追踪范围有限。
-          * **macOS** 若滚轮或 Option+Shift+D 无响应，请检查输入监控权限。Windows、macOS 和 KDE Wayland 上自定义标记会保留原生指针。
-
-          ---
+          * 支持 1–4 只泡泡，可分别设置角色、活动模式和动作。
+          * 调整步态、透视、跟随距离和挂饰避让。祀泡泡改为豆豆眉。
+          * 支持 Hyprland，新增 Arch Linux 安装包。
 
           ## 致谢与声明
 
@@ -207,7 +163,6 @@ jobs:
           * 年泡泡与黍泡泡造型及参考实现来源：[leaf0329/longpaopao-cursor](https://github.com/leaf0329/longpaopao-cursor)。
           * 本项目为纯个人兴趣制作的**非商业同人开源小工具**，角色原型灵感源自《明日方舟》与《明日方舟：终末地》岁家龙泡泡相关设定，角色版权归原版权方所有；项目代码采用 MIT License 开源。
           EOF
-          sed -i "s/__TAG__/${TAG}/g" release-notes.md
 
       - uses: softprops/action-gh-release@v2
         with:

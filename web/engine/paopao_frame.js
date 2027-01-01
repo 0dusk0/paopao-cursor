@@ -1,3 +1,4 @@
+import { evalBody } from './body_sdf.js';
 import { DEG2RAD, PI, clamp, lerp, smoothstep } from './paopao_pose.js';
 import { getPaopao, deriveShadingTriad, hexToRgb01 } from './paopao_catalog.js';
 
@@ -372,6 +373,30 @@ export function preparePaopaoFrame(pose, opts = {}) {
     makeCapsule(pMid, pRump, rMid, rRump),
     makeCapsule(pRump, pTailTip, lerp(rRump, 0.310, longAmt), rTailEnd),
   ];
+
+  // Sample the inward face and both long edges after twisting. Shift the rigid
+  // tag, keeping the horn attachment fixed and rebuilding the connecting cord.
+  const body = { pHead, headRad, bodyCap, isSi, isDusk, longAmt, waistCos, waistSin };
+  const length = isDusk ? 0.410 : isNian ? 0.376 : isSi ? 0.370 : 0.456;
+  const halfWidth = isDusk ? 0.072 : isNian ? 0.066 : isSi ? 0.068 : 0.070;
+  for (let pass = 0; pass < 3; pass++) {
+    let clearance = Infinity;
+    for (let i = 0; i <= 8; i++) {
+      const along = 0.004 + length * i / 8;
+      for (let j = -1; j <= 1; j++) {
+        const edge = halfWidth * j;
+        const x = leftTagAnchor[0] + tagDown[0]*along + tagWidthZ[0]*edge - tagNormal[0]*0.014;
+        const y = leftTagAnchor[1] + tagDown[1]*along + tagWidthZ[1]*edge - tagNormal[1]*0.014;
+        const z = leftTagAnchor[2] + tagDown[2]*along + tagWidthZ[2]*edge - tagNormal[2]*0.014;
+        clearance = Math.min(clearance, evalBody(body, x, y, z));
+      }
+    }
+    if (clearance >= 0.014) break;
+    leftTagAnchor[0] += (0.014 - clearance) * 1.25;
+  }
+  linkCordCap = makeCapsule(linkCordCap.a, add3(leftTagAnchor, mul3s(tagDown, 0.020)),
+    linkCordCap.ra, linkCordCap.rb);
+  if (isNian || isShu) knotCap = linkCordCap;
 
   const tailAnchor = pTailTip;
   const tailBackDir = norm3(sub3(pTailTip, pRump));

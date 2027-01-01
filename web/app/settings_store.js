@@ -5,6 +5,9 @@ const SENDER_ID = Math.random().toString(36).slice(2);
 const ALL_ACTIONS = ['click', 'drag', 'scroll', 'shake', 'purr', 'rest', 'stretch', 'busy'];
 const HEX_RE = /^#[0-9a-f]{6}$/i;
 
+export const TEAM_ACTIONS = ['auto', 'idle', 'walk', 'run', 'happyHop', 'sleep', 'loading'];
+export const TEAM_MODES = { inherit: '随队', follow: '跟随', roam: '散步', stationary: '停驻' };
+
 export const ACTION_META = [
   { id: 'click',   label: '点击扑跳' },
   { id: 'drag',    label: '拖拽前推' },
@@ -33,6 +36,16 @@ export function normalizeSettings(raw = {}) {
   }
   return {
     paopao,
+    teamCount: Math.min(4, Math.max(1, Math.round(Number(raw.teamCount) || 1))),
+    team: PAOPAO_LIST.map((_, i) => {
+      const row = raw.team?.[i];
+      return {
+        paopao: i && PAOPAO_LIST.includes(row?.paopao) ? row.paopao :
+          PAOPAO_LIST[(PAOPAO_LIST.indexOf(paopao) + i) % PAOPAO_LIST.length],
+        mode: i && Object.hasOwn(TEAM_MODES, row?.mode) ? row.mode : 'inherit',
+        action: TEAM_ACTIONS.includes(row?.action) ? row.action : 'auto',
+      };
+    }),
     enabled: raw.enabled !== false,
     sizePct: Math.min(250, Math.max(40, Math.round(Number(raw.sizePct) || 100))),
     outlineScale: Number.isFinite(Number(raw.outlineScale)) ? Math.min(2.0, Math.max(0, Number(raw.outlineScale))) : 1.0,

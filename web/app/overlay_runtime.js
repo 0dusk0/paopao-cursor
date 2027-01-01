@@ -1,3 +1,4 @@
+import { PaopaoTeam } from '../engine/paopao_team.js';
 import { createFrameGate } from './frame_gate.js';
 import { PaopaoRig } from '../engine/paopao_rig.js';
 import { PaopaoController } from '../engine/paopao_controller.js';
@@ -9,7 +10,7 @@ import { createSettingsStore } from './settings_store.js';
 const store = createSettingsStore();
 const paopaoCanvas = document.getElementById('paopao');
 const markCanvas = document.getElementById('mark');
-const paopaoCtx = paopaoCanvas.getContext('2d');
+const canvases = [paopaoCanvas];
 const markCtx = markCanvas.getContext('2d');
 
 const isTauri = store.isTauri;
@@ -27,6 +28,7 @@ if (!isTauri) {
 const audio = new PaopaoAudioEngine('./assets/audio');
 const controller = new PaopaoController(window.innerWidth * 0.5, window.innerHeight * 0.5);
 
+const team = new PaopaoTeam(controller);
 controller.on('state', ({ state, prev }) => {
   if (store.now.enabled) audio.onStateChange(state, prev);
 });
@@ -53,7 +55,6 @@ const input = {
 
 let prevButtons = 0;
 let lastClickMs = -1e9;
-let prevBehaviorMode = store.now.behaviorMode;
 let curOpacity = 1.0;
 let lastFrameMs = performance.now();
 const shouldRender = createFrameGate();
@@ -78,10 +79,6 @@ let lastMarkKey = '';
 
 function syncSettingsToRuntime(cfg) {
   audio.setConfig({ enabled: cfg.sound, volume: cfg.volume, paopao: cfg.paopao });
-  if (cfg.behaviorMode !== prevBehaviorMode) {
-    prevBehaviorMode = cfg.behaviorMode;
-    controller.onBehaviorModeChanged(cfg.behaviorMode, getBounds());
-  }
   restoreDock(cfg);
   syncCursor(cfg);
 }
@@ -235,7 +232,8 @@ function tick(nowMs) {
   } catch (error) {
     renderFailed = true;
     syncCursor(store.now);
-    paopaoCanvas.style.opacity = markCanvas.style.opacity = '0';
+    markCanvas.style.opacity = '0';
+    for (const canvas of canvases) canvas.style.opacity = '0';
     audio.syncLoop('');
     throw error;
   }
@@ -257,7 +255,7 @@ function renderFrame(nowMs) {
   drawClickMark(nowMs, cfg, !hidden);
 
   if (curOpacity < 0.01) {
-    paopaoCanvas.style.opacity = '0';
+    for (const canvas of canvases) canvas.style.opacity = '0';
     audio.syncLoop('');
 
     input.leftClicked = input.rightClicked = input.middleClicked = false;
@@ -266,7 +264,8 @@ function renderFrame(nowMs) {
   }
 
   const cssSize = Math.round(204 * (cfg.sizePct / 100));
-  const out = controller.update(dt, input, {
+  const members = team.update(dt, input, {
+    teamCount: cfg.teamCount, team: cfg.team,
     paopao: cfg.paopao,
     behaviorMode: cfg.behaviorMode,
     followDistPx: cfg.followDistPx,
@@ -279,7 +278,19 @@ function renderFrame(nowMs) {
   input.leftClicked = input.rightClicked = input.middleClicked = false;
   input.scrollDelta = 0;
 
-  audio.syncLoop(out.state);
+  audio.syncLoop(members[0].state);
+  while (canvases.length > members.length) canvases.pop().remove();
+  while (canvases.length < members.length) {
+    const canvas = document.createElement('canvas');
+    canvas.className = 'teammate';
+    canvases.at(-1).before(canvas);
+    canvases.push(canvas);
+  }
+  members.forEach((out, i) => drawMember(canvases[i], out, cfg, cssSize));
+}
+
+function drawMember(paopaoCanvas, out, cfg, cssSize) {
+  const paopaoCtx = paopaoCanvas.getContext('2d');
 
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const pxSize = Math.round(cssSize * dpr);
@@ -298,11 +309,11 @@ function renderFrame(nowMs) {
   const subX = (rawLeft - left) * dpr;
   const subY = (rawTop - top) * dpr;
 
-  const custom = cfg.customColors?.[cfg.paopao] || {};
+  const custom = cfg.customColors?.[out.paopao] || {};
   paopaoCtx.setTransform(1, 0, 0, 1, 0, 0);
   paopaoCtx.clearRect(0, 0, pxSize, pxSize);
   PaopaoRig.draw(paopaoCtx, out.pose, {
-    paopao: cfg.paopao,
+    paopao: out.paopao,
     width: pxSize,
     height: pxSize,
     dstWidth: pxSize,

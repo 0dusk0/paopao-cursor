@@ -1,6 +1,6 @@
 import { PI, TAU, clamp, lerp, smoothstep, wrapAngle, restPose, PoseInertializer } from './paopao_pose.js';
 import {
-  walkFreq, evalIdle, evalWalkPhase, evalRun, evalSkidBrake, evalBrakeSettle,
+  CLIPS, walkFreq, evalIdle, evalWalkPhase, evalRun, evalSkidBrake, evalBrakeSettle,
   evalDrowsy, evalLieDown, evalSleep, evalWakeUp, evalHappyHop, evalClickBounce,
   evalDragPush, evalScrollRollContinuous, evalLongStretch, evalShock, evalNod, evalLoading,
 } from './paopao_clips.js';
@@ -19,7 +19,7 @@ function followRadius(distance, boxSize, ny) {
 }
 
 export class PaopaoController {
-  constructor(x = 400, y = 400) {
+  constructor(x = 400, y = 400, slot = 0) {
     this.posX = x;
     this.posY = y;
     this.velX = 0;
@@ -69,7 +69,7 @@ export class PaopaoController {
     this._roamLookYaw = this.facingYaw;
     this._roamStrollCount = 0;
     this._roamCooldown = 0;
-    this._rng = 0x517cc1b7;
+    this._rng = 0x517cc1b7 ^ Math.imul(slot, 0x9e3779b9);
 
     this._prevVelX = 0;
     this._prevVelY = 0;
@@ -583,6 +583,15 @@ export class PaopaoController {
     } else if (this._happyTimer > 0) {
       clip = 'happyHop';
       targetPose = evalHappyHop(animT, paopao);
+    } else if (cfg.action && cfg.action !== 'auto' && CLIPS[cfg.action]?.loop) {
+      clip = cfg.action;
+      // Keep secondary motion continuous across gait cycles.
+      if (clip === 'walk') targetPose = evalWalkPhase(animT * TAU / CLIPS.walk.duration, animT, 0.65, 1, paopao);
+      else if (clip === 'run') targetPose = evalRun(animT, paopao);
+      else if (clip === 'happyHop') targetPose = evalHappyHop(animT, paopao);
+      else if (clip === 'sleep') targetPose = evalSleep(animT, paopao);
+      else if (clip === 'loading') targetPose = evalLoading(animT, paopao);
+      else targetPose = evalIdle(animT, eyeOpen, paopao);
     } else if (skidding) {
       clip = 'skidBrake';
       targetPose = evalSkidBrake(skidIntensity, animT);

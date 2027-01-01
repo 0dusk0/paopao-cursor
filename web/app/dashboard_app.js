@@ -1,3 +1,4 @@
+import { PaopaoTeam } from '../engine/paopao_team.js';
 import { createFrameGate } from './frame_gate.js';
 import { PAOPAO_LIST, PAOPAOS, getPaopao } from '../engine/paopao_catalog.js';
 import { DEG2RAD, restPose } from '../engine/paopao_pose.js';
@@ -7,12 +8,13 @@ import { PaopaoController } from '../engine/paopao_controller.js';
 import { PaopaoAudioEngine } from '../engine/audio_engine.js';
 import { ClickMark, MARK_COLOURS } from '../engine/click_mark.js';
 import { renderPreviewSheetToCanvas } from '../engine/preview_sheet.js';
-import { ACTION_META, createSettingsStore } from './settings_store.js';
+import { TEAM_ACTIONS, TEAM_MODES, ACTION_META, createSettingsStore } from './settings_store.js';
 
 const store = createSettingsStore();
 const audio = new PaopaoAudioEngine('./assets/audio');
 const stageCtrl = new PaopaoController(320, 220);
 
+const stageTeam = new PaopaoTeam(stageCtrl);
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
 
@@ -99,7 +101,37 @@ function openDrawer(id) {
   }
 }
 
+function initTeam() {
+  for (let i = 0; i < 4; i++) {
+    const count = document.createElement('button');
+    count.textContent = (i + 1) + ' 只';
+    count.onclick = () => store.set({ teamCount: i + 1 });
+    $('#team-size').append(count);
+    const row = document.createElement('div');
+    row.className = 'box-row';
+    const label = i ? (i + 1) + '号' : '队长';
+    row.innerHTML = '<b>' + label + '</b>';
+    function choice(key, title, options) {
+      const select = document.createElement('select');
+      select.setAttribute('aria-label', label + title);
+      select.dataset.key = key;
+      for (const [id, name] of options) select.add(new Option(name, id));
+      select.onchange = () => {
+        const value = select.value;
+        if (!i && key !== 'action') store.set({ [key]: value });
+        else store.set({ team: store.now.team.map((m, j) => i === j ? { ...m, [key]: value } : m) });
+      };
+      row.append(select);
+    }
+    choice('paopao', '角色', PAOPAO_LIST.map(id => [id, PAOPAOS[id].name]));
+    choice(i ? 'mode' : 'behaviorMode', '活动模式', Object.entries(TEAM_MODES).slice(i ? 0 : 1));
+    choice('action', '动作', TEAM_ACTIONS.map(id => [id, CLIPS[id]?.label || '自动']));
+    $('#team-rows').append(row);
+  }
+}
+
 function initUI() {
+  initTeam();
 
   const brandCtx = $('#brand-canvas').getContext('2d');
   const bp = restPose(); bp.yaw = -24 * DEG2RAD;
@@ -458,6 +490,18 @@ function syncUI(cfg) {
   $('#dye-accent').value = custom.accent || info.accentSwatch;
   $('#dye-eye').value = custom.eye || info.eyeSwatch;
 
+  $('#team-count').textContent = cfg.teamCount + ' / 4';
+  $$('#team-size button').forEach((b, i) => {
+    b.classList.toggle('active', i + 1 === cfg.teamCount);
+    b.setAttribute('aria-pressed', String(i + 1 === cfg.teamCount));
+  });
+  $$('#team-rows .box-row').forEach((row, i) => {
+    row.style.display = i < cfg.teamCount ? 'flex' : 'none';
+    for (const sel of row.querySelectorAll('select')) {
+      const key = sel.dataset.key;
+      sel.value = key === 'behaviorMode' ? cfg.behaviorMode : cfg.team[i][key];
+    }
+  });
   $('#opt-dist').value = cfg.followDistPx;
   $('#lbl-dist').textContent = `${cfg.followDistPx}px`;
   $('#opt-op').value = cfg.normalOpacityPct;
@@ -560,10 +604,11 @@ function stageLoop(ts) {
     return;
   }
 
-  const box = Math.round(Math.min(260, Math.min(w, h) * 0.64) * dpr * (0.7 + 0.3 * (cfg.sizePct / 100)));
-  const out = stageCtrl.update(dt, stageInput, {
+  const box = Math.round(Math.min(260, Math.min(w, h) * 0.64, w / (0.8 * cfg.teamCount)) * dpr * (0.7 + 0.3 * (cfg.sizePct / 100)));
+  const members = stageTeam.update(dt, stageInput, {
+    team: cfg.team, teamCount: cfg.teamCount,
     paopao: cfg.paopao,
-    behaviorMode: cfg.behaviorMode === 'stationary' ? 'stationary' : 'follow',
+    behaviorMode: cfg.behaviorMode,
     followDistPx: Math.min(cfg.followDistPx, Math.max(36, Math.min(w - 140, h - 145) * 0.5)),
     boxSizePx: box / dpr,
     speedMode: cfg.speedMode,
@@ -573,16 +618,17 @@ function stageLoop(ts) {
   stageInput.leftClicked = stageInput.rightClicked = stageInput.middleClicked = false;
   stageInput.scrollDelta = 0;
 
+  const out = members[0];
   if (cfg.sound) audio.syncLoop(out.state);
 
-  PaopaoRig.draw(stageCtx, out.pose, {
-    ...renderOptsFor(cfg.paopao, cfg),
+  for (const member of members.reverse()) PaopaoRig.draw(stageCtx, member.pose, {
+    ...renderOptsFor(member.paopao, cfg),
     width: box,
     height: box,
     dstWidth: box,
     dstHeight: box,
-    x: out.x * dpr,
-    y: out.y * dpr,
+    x: member.x * dpr,
+    y: member.y * dpr,
     groundShadow: true,
     enableFx: true,
     masterAlpha: cfg.normalOpacityPct / 100,

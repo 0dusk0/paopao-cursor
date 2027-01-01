@@ -366,7 +366,7 @@ float evalCord(vec3 q) {
     float dLoop = sdTorusY(mulT3(uLeftCordBasis, q - uLeftCordCenter), 0.182, 0.025);
     return min(dLoop, sdCap(q, uLinkCordA, uLinkCordB));
   }
-  return sdTorusY(mulT3(uLeftCordBasis, q - uLeftCordCenter), 0.162, 0.022);
+  return min(sdTorusY(mulT3(uLeftCordBasis, q - uLeftCordCenter), 0.162, 0.022), sdCap(q, uLinkCordA, uLinkCordB));
 }
 
 float evalTag(vec3 q) {
