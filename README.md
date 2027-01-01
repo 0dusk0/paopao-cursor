@@ -136,7 +136,7 @@ paopao-cursor
 
 - 程序通过 [Hyprland IPC](https://wiki.hypr.land/ipc/) 读取光标位置和活动工作区的全屏状态。悬浮层使用 GTK3 layer-shell，命名空间为 `paopao-cursor`，无需窗口规则。控制面板应显示「Hyprland IPC 已连接」。保留系统指针，不需要 root 或 input 组权限。
 - 若控制面板没有连接，确认当前终端继承了 `HYPRLAND_INSTANCE_SIGNATURE`、`WAYLAND_DISPLAY` 和 `XDG_RUNTIME_DIR`。如果设置过 `GDK_BACKEND=x11`，可用 `GDK_BACKEND=wayland paopao-cursor` 启动。
-- 全局按键和滚轮互动为可选项。使用 Hyprland Lua 配置时，将下面一行加入 `hyprland.lua`。便携版请把路径改为解压目录下的 `linux-bridge/hyprland/paopao.lua` 绝对路径。绑定透传鼠标按键和滚轮，并提供 Alt+Shift+D 暂停或恢复。若快捷键冲突可删掉脚本末行。
+- 全局按键和滚轮互动为可选项。使用 Hyprland Lua 配置时，将下面一行加入 `hyprland.lua`。便携版请把路径改为解压目录下的 `linux-bridge/hyprland/paopao.lua` 绝对路径。绑定透传鼠标按键、滚轮、Alt+Shift+D 暂停或恢复，若快捷键冲突可删掉脚本末行。
 
 ```lua
 dofile("/usr/share/paopao-cursor/linux-bridge/hyprland/paopao.lua")
