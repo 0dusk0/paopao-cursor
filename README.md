@@ -1,6 +1,6 @@
 # 龙泡泡指针 · Paopao Cursor
 
-**夕泡泡（Dusk）**、**黍泡泡（Shu）**、**年泡泡（Nian）** 、**祀泡泡（Si）**、**令泡泡（Ling）** 角色切换和多泡泡跟随的桌面应用，采用真 3D 透视解析 SDF 渲染与多活动模式，支持 Linux（Hyprland / GNOME Wayland / KDE Plasma 6 / X11）和Windows。
+**夕泡泡（Dusk）**、**黍泡泡（Shu）**、**年泡泡（Nian）** 、**祀泡泡（Si）**、**令泡泡（Ling v1.0.8+)** 角色切换和多泡泡跟随的桌面应用，采用真 3D 透视解析 SDF 渲染与多活动模式，支持 Linux（Hyprland / GNOME Wayland / KDE Plasma 6 / X11）和Windows。
 
 ---
 
