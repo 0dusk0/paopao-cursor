@@ -442,7 +442,7 @@ export function preparePaopaoFrame(pose, opts = {}) {
     }
 
     const gourdWaist = add3(leftTagAnchor, mul3s(gDown, 0.102));
-    linkCordCap = makeCapsule(attach, gourdWaist, 0.022, 0.020);
+    linkCordCap = makeCapsule(attach, gourdWaist, 0.016, 0.015);
     beadCenter = add3(leftTagAnchor, mul3s(gDown, 0.320));
     const tasStart = add3(beadCenter, mul3s(gDown, 0.040));
     const tasDir = norm3([

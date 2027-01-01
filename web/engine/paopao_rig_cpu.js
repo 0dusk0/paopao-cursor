@@ -248,7 +248,7 @@ function evalLingTassel(f, qx, qy, qz) {
 function evalCord(f, qx, qy, qz) {
   if (f.isLing) {
     const pc = mulT3(f.leftCordBasis, qx - f.leftCordCenter[0], qy - f.leftCordCenter[1], qz - f.leftCordCenter[2]);
-    const dLoop = sdTorusY(pc[0], pc[1], pc[2], 0.197, 0.038);
+    const dLoop = sdTorusY(pc[0], pc[1], pc[2], 0.197, 0.028);
     const dLink = sdCap(qx, qy, qz, f.linkCordCap);
     const pt = mulT3(f.leftTagBasis, qx - f.leftTagAnchor[0], qy - f.leftTagAnchor[1], qz - f.leftTagAnchor[2]);
     const dWaist = sdTorusY(pt[0], pt[1] + 0.102, pt[2], 0.068, 0.019);
@@ -775,7 +775,7 @@ function shadeHit(f, h, aaWorld) {
     }
   } else if (h.mat === MAT_CORD) {
     if (f.isLing && Math.hypot(h.px * f.invStXZ - f.leftCordCenter[0],
-        h.py * f.invSqY - f.leftCordCenter[1], h.pz * f.invStXZ - f.leftCordCenter[2]) < 0.237) {
+        h.py * f.invSqY - f.leftCordCenter[1], h.pz * f.invStXZ - f.leftCordCenter[2]) < 0.227) {
       base = pal.tasselBase; lit = pal.tasselLit; shad = pal.tasselShad;
       isGlossyBead = true;
     } else if (f.isSi) {

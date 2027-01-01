@@ -380,7 +380,7 @@ float evalLingTassel(vec3 q) {
 
 float evalCord(vec3 q) {
   if (uPaopao == 4) {
-    float dLoop = sdTorusY(mulT3(uLeftCordBasis, q - uLeftCordCenter), 0.197, 0.038);
+    float dLoop = sdTorusY(mulT3(uLeftCordBasis, q - uLeftCordCenter), 0.197, 0.028);
     float dLink = sdCap(q, uLinkCordA, uLinkCordB);
     vec3 pt = mulT3(uLeftTagBasis, q - uLeftTagAnchor);
     float dWaist = sdTorusY(pt + vec3(0.0, 0.102, 0.0), 0.068, 0.019);
@@ -880,7 +880,7 @@ vec3 shadeHit(vec3 pLocal, vec3 nLocal, vec3 nCam, vec3 rdCam, vec3 rdLocal, int
     if (uPaopao == 0) { base = vec3(0.816, 0.149, 0.141); lit = vec3(0.922, 0.275, 0.243); shad = vec3(0.549, 0.071, 0.071); }
     else if (uPaopao == 2) { base = vec3(0.471, 0.102, 0.094); lit = vec3(0.627, 0.157, 0.141); shad = uOutlineCol; }
     else if (uPaopao == 3) { base = vec3(0.404, 0.522, 0.776); lit = vec3(0.561, 0.663, 0.894); shad = vec3(0.267, 0.361, 0.588); }
-    else if (uPaopao == 4 && length(pLocal * uScaleInv.xyx - uLeftCordCenter) < 0.237) {
+    else if (uPaopao == 4 && length(pLocal * uScaleInv.xyx - uLeftCordCenter) < 0.227) {
       base = vec3(0.902, 0.710, 0.227); lit = vec3(0.973, 0.847, 0.408); shad = vec3(0.690, 0.502, 0.106);
       isGlossyBead = true;
     }
