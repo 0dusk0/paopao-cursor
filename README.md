@@ -1,6 +1,8 @@
 # 龙泡泡指针 · Paopao Cursor
 
-夕、黍、年、祀和令，五只龙泡泡可以单独行动，也能结队跟随鼠标。原生支持Linux（Hyprland、GNOME Wayland、KDE Plasma 6、X11），可在浏览器中预览。
+> **Windows 用户**请前往 [Windows 专用分支](https://github.com/0dusk0/paopao-cursor/tree/windows) 查看使用说明，或[下载 Windows x64 便携版](https://github.com/0dusk0/paopao-cursor/releases/tag/windows-v1.0.8)。
+
+夕、黍、年、祀和令，五只龙泡泡可以单独行动，也能结队跟随鼠标。原生支持 Linux（Hyprland、GNOME Wayland、KDE Plasma 6、X11），可在浏览器中预览。
 
 
 ---
@@ -58,8 +60,6 @@
 
 | 平台 | 发行文件 | 说明 |
 | :--- | :--- | :--- |
-| **Windows** | `PaopaoCursor-windows-x64.exe` | **免安装单文件**，下载后直接双击运行（支持系统托盘与全局鼠标追踪） |
-| **Windows (x64 安装版)** | `PaopaoCursor-windows-x64-setup.exe` / `.msi` | 双击向导安装到系统 |
 | **Linux (x64 单文件)** | `PaopaoCursor-linux-x64.AppImage` | 赋予可执行权限（`chmod +x`）后直接运行 |
 | **Linux (Ubuntu / Debian)** | `PaopaoCursor-linux-x64.deb` | `sudo apt install ./PaopaoCursor-linux-x64.deb` |
 | **Linux 便携包** | `PaopaoCursor-linux-x64-portable.tar.gz` | 解压后运行 `./PaopaoCursor`（内含 Hyprland、GNOME 和 KDE 桥接脚本） |
@@ -106,7 +106,7 @@ cargo build --release
 ./target/release/paopao-cursor
 ```
 
-打包当前平台安装包（`.deb` / `.AppImage` / `.msi` / `.exe` / `.dmg`，输出至 `src-tauri/target/release/bundle/`）：
+打包当前平台安装包（`.deb` / `.AppImage` / `.dmg`，输出至 `src-tauri/target/release/bundle/`）：
 
 ```bash
 npx -y @tauri-apps/cli@2 build
@@ -153,7 +153,7 @@ dofile("/usr/share/paopao-cursor/linux-bridge/hyprland/paopao.lua")
 * **GNOME Shell 45–51**：在桌面端控制面板点击「安装 GNOME 扩展」，或手动复制 `linux-bridge/gnome-extension/` 至 `~/.local/share/gnome-shell/extensions/paopao-cursor@local` 后执行 `gnome-extensions enable paopao-cursor@local`（Wayland 首次安装后注销重登生效）。
 * **KDE Plasma 6** 启动时自动载入位置脚本。X11 和 XWayland 能提供的鼠标按键会合并进位置数据。在原生 Wayland 窗口上需要额外启用 [KWin 按键插件](linux-bridge/kwin/buttons/README.md) 才能完整响应按键。
 * **GNOME** 仅在点击安装按钮后写入扩展，不改动全局扩展开关。纯 Wayland 会话需要加载随程序提供的新版扩展，才能让悬浮窗置顶并跟随全局鼠标。已有 XWayland 的会话可用 `GDK_BACKEND=wayland` 显式选择原生 Wayland。Wayland 会话缺少系统托盘服务时，关闭控制面板会退出应用。
-* **macOS** 若滚轮或 Option+Shift+D 无响应，请检查系统的输入监控权限。Windows、macOS 和 KDE Wayland 上自定义标记保留原生指针。
+* **macOS** 若滚轮或 Option+Shift+D 无响应，请检查系统的输入监控权限。macOS 和 KDE Wayland 上自定义标记保留原生指针。
 
 ### 6. 回归测试
 ```bash
