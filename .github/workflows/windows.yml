@@ -45,28 +45,30 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/windows-v')
     runs-on: ubuntu-latest
+    concurrency:
+      group: paopao-release-notes
+      cancel-in-progress: false
     permissions:
       contents: write
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: actions/download-artifact@v4
         with:
           name: windows-x64
-      - name: Publish Windows release
+          path: all-assets
+      - name: Validate release and prepare assets
+        run: |
+          node --test scripts/release-notes.test.mjs
+          (cd all-assets && sha256sum * > SHA256SUMS.txt)
+      - name: Publish and refresh platform links
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          sha256sum PaopaoCursor-windows-x64.exe > SHA256SUMS.txt
-          cat > notes.md <<'NOTES'
-          ## 龙泡泡指针 · Windows x64
-
-          下载 **PaopaoCursor-windows-x64.exe**，双击即可运行。需要 Microsoft Edge WebView2 Runtime。升级前请从托盘菜单退出旧版。
-
-          - 优先使用 Vulkan 加速 WebGL，控制面板显示桌面动画的实时帧率。
-          - 支持五只泡泡组队、多屏定位及龙爪印和圆点指针。
-          - 暂停和系统截图时隐藏悬浮窗，改善自动隐藏任务栏的使用体验。
-
-          按 Alt + Shift + D 暂停或恢复。完整说明见 [Windows 分支](https://github.com/0dusk0/paopao-cursor/tree/windows)。
-          NOTES
-          gh release create "$GITHUB_REF_NAME" PaopaoCursor-windows-x64.exe SHA256SUMS.txt \
-            --verify-tag --latest=false --title "龙泡泡指针 · Windows x64 ${GITHUB_REF_NAME#windows-}" --notes-file notes.md
+        run: node scripts/publish-release.mjs
