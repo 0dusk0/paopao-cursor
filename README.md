@@ -33,9 +33,7 @@
 
 ## 运行与设置
 
-如果已有本分支的便携版，双击 `PaopaoCursor-windows-x64.exe` 即可运行。如果下载的是源码，请先[编译 Windows 版](#从源码编译)。
-
-![Windows 控制面板](docs/windows-dashboard.png)
+如果下载的是源码，请先[编译 Windows 版](#从源码编译)。
 
 ### GPU 加速与帧率
 
