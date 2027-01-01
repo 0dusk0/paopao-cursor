@@ -999,13 +999,14 @@ function shadeHit(f, h, aaWorld) {
 }
 
 function evalGroundShadow(f, cx, cy) {
-  const hLift = clamp(f.pose.bounceY, 0, 0.6);
-  const shrink = 1.0 - hLift * 0.42;
-  const sy = cy + 0.05;
-  const rx = 0.70 * shrink * lerp(1.0, 0.72, f.longAmt);
-  const ry = 0.26 * shrink;
-  const r = Math.hypot(cx / Math.max(rx, 0.1), sy / Math.max(ry, 0.08));
-  return clamp((1.0 - smoothstep(0.35, 1.05, r)) * (0.24 - hLift * 0.14), 0, 0.28);
+  const plane = f.shadowPlane, shape = f.shadowShape;
+  const w = 1 + cy * plane[1];
+  if (w <= 0) return 0;
+  const z = -cy * plane[0];
+  const side = (cx * plane[2] - z * plane[3]) / w;
+  const forward = (cx * plane[3] + z * plane[2]) / w;
+  const r = Math.hypot(side * shape[0], (forward + shape[2]) * shape[1]);
+  return (1 - smoothstep(0.35, 1.05, r)) * shape[3];
 }
 
 function evalTrail(f, cx, cy) {
@@ -1886,7 +1887,7 @@ export function renderPaopaoCPU(pose, opts, outRGBA) {
         if (partsMask && tFar > tNear) {
           const h = traceSingleRay(f, rdcx, rdcy, rdcz, tNear, tFar, partsMask, f.reachWorld);
           if (h.hit) {
-            const aaDepth = f.invPxPerUnit * (h.tHit / camDist);
+            const aaDepth = f.invPxPerUnit * (-rdcz * h.tHit / camDist);
             let col = shadeHit(f, h, aaDepth);
 
             if (aa2x && h.mat === MAT_BODY && (h.nz > 0.18 || Math.abs(h.nx) > 0.22)) {
@@ -1909,7 +1910,7 @@ export function renderPaopaoCPU(pose, opts, outRGBA) {
             }
             blendOver(col, 1.0);
           } else {
-            const mdPx = h.minDist * f.pxPerUnit * (camDist / Math.max(h.tMin, 0.5));
+            const mdPx = h.minDist * f.pxPerUnit * (camDist / Math.max(-rdcz * h.tMin, 0.5));
             if (mdPx < stickEdge + 1.0) {
               if (f.stickerBorder) {
                 const stickA = 1.0 - smoothstep(stickEdge - 0.65, stickEdge + 0.65, mdPx);

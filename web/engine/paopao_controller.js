@@ -651,7 +651,7 @@ export class PaopaoController {
     const targetBead = clamp((this.currentPose.beadJiggle || 0) + Math.max(0, -bounceVel * 0.015), -0.02, 0.068);
 
     const bankTarget = clamp(-yawVel * 0.026 - sideAcc / 16000, -0.14, 0.14);
-    const accelLeanTarget = clamp(fwdAcc / 18000, -0.09, 0.09);
+    const accelLeanTarget = clamp(-fwdAcc / 18000, -0.09, 0.09);
 
     const sub = dt > 0.016 ? 2 : 1;
     const h = dt / sub;

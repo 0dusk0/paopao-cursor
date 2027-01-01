@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evalWalkPhase } from '../web/engine/paopao_clips.js';
+import { CLIPS, evalWalkPhase } from '../web/engine/paopao_clips.js';
 import { preparePaopaoFrame } from '../web/engine/paopao_frame.js';
 import { restPose, TAU } from '../web/engine/paopao_pose.js';
 
@@ -41,3 +41,32 @@ for (const paopao of ['dusk', 'shu', 'nian', 'si']) {
     }
   });
 }
+
+test('braking and settling keep all four soles at their resting heights', () => {
+  for (const paopao of ['dusk', 'shu', 'nian', 'si']) {
+    const opts = { paopao, cameraElevDeg: 0 };
+    const rest = preparePaopaoFrame(restPose(), opts);
+    for (const clip of [CLIPS.skidBrake, CLIPS.brakeSettle]) {
+      for (let k = 0; k <= clip.frames; k++) {
+        const pose = clip.pose(k / clip.frames, paopao);
+        pose.roll += 0.08;
+        const frame = preparePaopaoFrame(pose, opts);
+        for (let i = 0; i < 4; i++) assert.ok(Math.abs(sole(frame, i) - sole(rest, i)) < 1e-8);
+      }
+    }
+  }
+});
+
+test('run and hop previews close the pose loop with a smooth landing', () => {
+  for (const paopao of ['dusk', 'shu', 'nian', 'si']) {
+    for (const clip of [CLIPS.run, CLIPS.happyHop]) {
+      const start = clip.pose(0, paopao), end = clip.pose(1, paopao);
+      for (const key of Object.keys(start)) {
+        if (key === 'fxPhase') continue;
+        const a = [start[key]].flat(), b = [end[key]].flat();
+        assert.ok(a.every((x, i) => Math.abs(x - b[i]) < 1e-9), paopao + '/' + key);
+      }
+      assert.ok(Math.abs(clip.pose(1e-5, paopao).bounceY - start.bounceY) < 1e-7);
+    }
+  }
+});

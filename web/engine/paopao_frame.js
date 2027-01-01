@@ -546,6 +546,17 @@ export function preparePaopaoFrame(pose, opts = {}) {
     pillowCy = cheek2D[1] - 0.10;
   }
 
+  // Invert the camera projection on the ground plane. Keep a narrow contact
+  // shadow at grazing angles, where the plane would collapse to a line.
+  const sinElev = Math.max(0.12, Math.sin(elev));
+  const lift = clamp(pose.bounceY, 0, 0.6);
+  const size = (1 - lift * 0.42) * stXZ;
+  // cy = -z sin(elev) / (1 - z cos(elev) / camDist), so w = 1 - cy cot(elev) / camDist.
+  const shadowPlane = [1 / sinElev, -Math.cos(elev) / (camDist * sinElev),
+    Math.cos(pose.yaw), Math.sin(pose.yaw)];
+  const shadowShape = [1 / (size * lerp(0.61, 0.50, longAmt)),
+    1 / (size * lerp(0.79, 0.48, longAmt)), 0.08 * (1 - longAmt), 0.24 - lift * 0.14];
+
   const customCoat = opts.customCoat ? deriveShadingTriad(opts.customCoat, !isNian) : null;
   const customAccent = opts.customAccent ? deriveShadingTriad(opts.customAccent, isDusk || isSi) : null;
   const customEye = opts.customEye ? hexToRgb01(opts.customEye) : null;
@@ -565,6 +576,8 @@ export function preparePaopaoFrame(pose, opts = {}) {
     outlineScale,
     stickerBorder,
     groundShadow,
+    shadowPlane,
+    shadowShape,
     enableFx,
     lit,
     longAmt,

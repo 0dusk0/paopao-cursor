@@ -28,6 +28,8 @@ uniform float uMasterAlpha;
 uniform float uOutlineScale;
 uniform float uStickerBorder;
 uniform float uGroundShadow;
+uniform vec4 uShadowPlane;
+uniform vec4 uShadowShape;
 uniform float uEnableFx;
 uniform float uLit;
 uniform float uInkPx;
@@ -1590,12 +1592,13 @@ void main() {
   float alpha = 0.0;
 
   if (uGroundShadow > 0.5) {
-    float hLift = clamp(uBounceY, 0.0, 0.6);
-    float shrink = 1.0 - hLift * 0.42;
-    float rx = 0.70 * shrink * mix(1.0, 0.72, uLongAmt);
-    float ry = 0.26 * shrink;
-    float r = length(vec2(cp.x / max(rx, 0.1), (cp.y + 0.05) / max(ry, 0.08)));
-    float sa = clamp((1.0 - smoothstep(0.35, 1.05, r)) * (0.24 - hLift * 0.14), 0.0, 0.28);
+    float w = 1.0 + cp.y * uShadowPlane.y;
+    float z = -cp.y * uShadowPlane.x;
+    vec2 ground = vec2(cp.x * uShadowPlane.z - z * uShadowPlane.w,
+                       cp.x * uShadowPlane.w + z * uShadowPlane.z) / max(w, 0.0001);
+    ground.y += uShadowShape.z;
+    float r = length(ground * uShadowShape.xy);
+    float sa = w > 0.0 ? (1.0 - smoothstep(0.35, 1.05, r)) * uShadowShape.w : 0.0;
     blendOver(col, alpha, vec3(0.05, 0.06, 0.08), sa);
   }
 
@@ -1704,11 +1707,11 @@ void main() {
         else if (bestMat == 6) aux = evalTailSwirl(q);
         else if (bestMat == 8) aux = evalTagEdge(q);
 
-        float aaDepth = uInvPxPerUnit * (t / uCamDist);
+        float aaDepth = uInvPxPerUnit * (-rdCam.z * t / uCamDist);
         vec3 hitCol = shadeHit(pLoc, nLoc, nCam, rdCam, rdLoc, bestMat, secMat, seamDist, secD, ao, aux, aaDepth);
         blendOver(col, alpha, hitCol, 1.0);
       } else {
-        float mdPx = minD * uPxPerUnit * (uCamDist / max(tMin, 0.5));
+        float mdPx = minD * uPxPerUnit * (uCamDist / max(-rdCam.z * tMin, 0.5));
         float stickEdge = uInkPx + uStickerPx;
         if (mdPx < stickEdge + 1.0) {
           if (uStickerBorder > 0.5) {
@@ -1840,7 +1843,7 @@ export class PaopaoWebGLRenderer {
       const names = [
         'uResolution', 'uCenter', 'uPxPerUnit', 'uInvPxPerUnit', 'uPaopao', 'uExpr', 'uEyeOpen', 'uLook',
         'uBlush', 'uBounceY', 'uLongAmt', 'uMasterAlpha', 'uOutlineScale', 'uStickerBorder',
-        'uGroundShadow', 'uEnableFx', 'uLit', 'uInkPx', 'uStickerPx', 'uReachWorld',
+        'uGroundShadow', 'uShadowPlane', 'uShadowShape', 'uEnableFx', 'uLit', 'uInkPx', 'uStickerPx', 'uReachWorld',
         'uLocalToCam', 'uCamToLocal', 'uCamDist', 'uCamOriginLocal', 'uCamOriginQ',
         'uRootOffsetCam', 'uRayDirLocal', 'uLightDirLocal',
         'uScaleInv', 'uStepScale', 'uWaistRot', 'uHeadRad', 'uPHead', 'uBodyA', 'uBodyB',
@@ -1893,6 +1896,8 @@ export class PaopaoWebGLRenderer {
     gl.uniform1f(u.uMasterAlpha, f.masterAlpha);
     gl.uniform1f(u.uOutlineScale, f.outlineScale);
     gl.uniform1f(u.uStickerBorder, f.stickerBorder ? 1.0 : 0.0);
+    gl.uniform4fv(u.uShadowPlane, f.shadowPlane);
+    gl.uniform4fv(u.uShadowShape, f.shadowShape);
     gl.uniform1f(u.uGroundShadow, f.groundShadow ? 1.0 : 0.0);
     gl.uniform1f(u.uEnableFx, f.enableFx ? 1.0 : 0.0);
     gl.uniform1f(u.uLit, f.lit ? 1.0 : 0.0);

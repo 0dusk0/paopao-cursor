@@ -113,13 +113,19 @@ export function evalWalkPhase(phase, t, speed01 = 0.65, amp = 1.0, paopao = 'dus
   return p;
 }
 
+// Round the velocity reversal on landing without flattening the airborne arc.
+function hopArc(phase) {
+  const s = Math.sin(phase);
+  return (Math.sqrt(s * s + 0.0225) - 0.15) / (Math.sqrt(1.0225) - 0.15);
+}
+
 export function evalRun(t, paopao = 'dusk', phaseOverride = null) {
   const p = restPose();
   const nian = paopao === 'nian';
   const si = paopao === 'si';
   const dusk = paopao === 'dusk';
   const ph = phaseOverride != null ? phaseOverride : t * (si ? 17.4 : nian ? 16.0 : dusk ? 15.0 : 14.5);
-  const hop = Math.abs(Math.sin(ph * 0.5));
+  const hop = hopArc(ph * 0.5);
   p.bounceY = (si ? 0.16 : nian ? 0.15 : dusk ? 0.14 : 0.12) + (si ? 0.19 : nian ? 0.17 : 0.14) * hop;
   p.pitch = (si ? -0.16 : nian ? -0.15 : -0.12) + (si ? 0.16 : nian ? 0.14 : 0.11) * Math.sin(ph * 0.5);
   p.roll = (si ? 0.148 : nian ? 0.12 : 0.09) * Math.sin(ph * 0.5);
@@ -151,6 +157,7 @@ export function evalRun(t, paopao = 'dusk', phaseOverride = null) {
 export function evalSkidBrake(intensity01, t) {
   const p = restPose();
   const k = clamp(intensity01, 0.25, 1.0);
+  p.walkGrounding = 1;
   p.pitch = 0.20 * k;
   p.squashY = lerp(1.0, 0.85, k);
   p.stretchXZ = lerp(1.0, 1.12, k);
@@ -176,6 +183,7 @@ export function evalBrakeSettle(u, strength, t) {
   const damp = Math.exp(-u * 4.2);
   const osc = Math.sin(u * PI * 2.5) * damp * strength;
   const lean = Math.sin(u * PI) * damp * strength;
+  p.walkGrounding = 1;
   p.pitch = -0.14 * lean + 0.05 * osc;
   p.squashY = 1.0 - 0.11 * lean + 0.06 * osc;
   p.stretchXZ = 1.0 + 0.08 * lean - 0.04 * osc;
@@ -311,13 +319,13 @@ export function evalWakeUp(u, t, paopao = 'dusk') {
   return p;
 }
 
-export function evalHappyHop(t, paopao = 'dusk') {
+export function evalHappyHop(t, paopao = 'dusk', phaseOverride = null) {
   const p = restPose();
   const nian = paopao === 'nian';
   const si = paopao === 'si';
   const dusk = paopao === 'dusk';
-  const ph = t * (si ? 8.6 : nian ? 7.8 : dusk ? 6.4 : 6.8);
-  const arc = Math.abs(Math.sin(ph));
+  const ph = phaseOverride ?? t * (si ? 8.6 : nian ? 7.8 : dusk ? 6.4 : 6.8);
+  const arc = hopArc(ph);
   p.bounceY = (si ? 0.085 : nian ? 0.07 : 0.05) + (si ? 0.29 : nian ? 0.26 : dusk ? 0.19 : 0.22) * arc;
   p.pitch = (si ? 0.30 : nian ? 0.30 : dusk ? 0.20 : 0.26) + (si ? 0.13 : 0.10) * arc;
   p.roll = (si ? 0.175 : nian ? 0.12 : dusk ? 0.09 : 0.07) * Math.sin(ph * 0.5);
@@ -569,14 +577,14 @@ export function evalLoading(t, paopao = 'dusk') {
 export const CLIPS = Object.freeze({
   idle:        { label: '待机',   en: 'Idle',        duration: 3.2, loop: true,  frames: 32, pose: (u, b) => evalIdle(u * 3.2, 1.0 - Math.exp(-Math.pow((u - 0.42) / 0.035, 2)), b) },
   walk:        { label: '小碎步', en: 'Walk',        duration: 0.8, loop: true,  frames: 16, pose: (u, b) => evalWalkPhase(u * TAU, u * 0.8, 0.65, 1.0, b) },
-  run:         { label: '冲刺',   en: 'Zoomie',      duration: 0.8, loop: true,  frames: 16, pose: (u, b) => evalRun(u * 0.8, b) },
+  run:         { label: '冲刺',   en: 'Zoomie',      duration: 0.8, loop: true,  frames: 16, pose: (u, b) => evalRun(u * 0.8, b, u * TAU * 2) },
   skidBrake:   { label: '急停',   en: 'Skid',        duration: 0.7, loop: true,  frames: 14, pose: (u, b) => evalSkidBrake(0.85, u * 0.7) },
   brakeSettle: { label: '缓冲',   en: 'Settle',      duration: 0.5, loop: false, frames: 12, pose: (u, b) => evalBrakeSettle(u, 0.9, u * 0.5) },
   drowsy:      { label: '犯困',   en: 'Drowsy',      duration: 2.4, loop: false, frames: 28, pose: (u, b) => evalDrowsy(u, u * 2.4) },
   lieDown:     { label: '趴下',   en: 'Lie down',    duration: 1.2, loop: false, frames: 24, pose: (u, b) => evalLieDown(u, u * 1.2) },
   sleep:       { label: '睡觉',   en: 'Sleep',       duration: 3.2, loop: true,  frames: 32, pose: (u, b) => evalSleep(u * 3.2, b) },
   wakeUp:      { label: '醒来',   en: 'Wake up',     duration: 0.8, loop: false, frames: 20, pose: (u, b) => evalWakeUp(u, u * 0.8, b) },
-  happyHop:    { label: '开心',   en: 'Happy',       duration: 1.8, loop: true,  frames: 24, pose: (u, b) => evalHappyHop(u * 1.8, b) },
+  happyHop:    { label: '开心',   en: 'Happy',       duration: 1.8, loop: true,  frames: 24, pose: (u, b) => evalHappyHop(u / 0.75, b, u * TAU * 2) },
   clickBounce: { label: '扑跳',   en: 'Click',       duration: 0.55, loop: false, frames: 16, pose: (u, b) => evalClickBounce(u, u * 0.55, b) },
   dragPush:    { label: '拖拽',   en: 'Drag',        duration: 1.0, loop: true,  frames: 16, pose: (u, b) => evalDragPush(u * 1.0) },
   scrollRoll:  { label: '翻滚',   en: 'Scroll',      duration: 0.5, loop: false, frames: 14, pose: (u, b) => evalScrollRoll(u, 1, u * 0.5, b) },
