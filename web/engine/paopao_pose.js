@@ -38,6 +38,7 @@ export function restPose() {
     pitch: 0,
     roll: 0,
     bounceY: 0,
+    walkGrounding: 0,
     squashY: 1,
     stretchXZ: 1,
     stretchAmt: 0,
@@ -84,6 +85,7 @@ export function lerpPose(a, b, t) {
     yaw: lerpAngle(a.yaw, b.yaw, t),
     pitch: lerp(a.pitch, b.pitch, t),
     roll: lerp(a.roll, b.roll, t),
+    walkGrounding: lerp(a.walkGrounding, b.walkGrounding, t),
     bounceY: lerp(a.bounceY, b.bounceY, t),
     squashY: lerp(a.squashY, b.squashY, t),
     stretchXZ: lerp(a.stretchXZ, b.stretchXZ, t),
@@ -132,7 +134,7 @@ export function lerpPose(a, b, t) {
 }
 
 const SCALAR_KEYS = [
-  'pitch', 'roll', 'bounceY', 'squashY', 'stretchXZ', 'stretchAmt',
+  'pitch', 'roll', 'bounceY', 'walkGrounding', 'squashY', 'stretchXZ', 'stretchAmt',
   'tailWag', 'tailLift', 'hornWiggle',
   'charmSwingX', 'charmSwingZ', 'charmTwist', 'beadJiggle',
   'eyeOpen', 'lookX', 'lookY', 'blush',

@@ -78,20 +78,21 @@ export function evalWalkPhase(phase, t, speed01 = 0.65, amp = 1.0, paopao = 'dus
   const si = paopao === 'si';
   const dusk = paopao === 'dusk';
 
-  p.roll = (si ? 0.185 : nian ? 0.165 : dusk ? 0.120 : 0.13) * s * a;
-  p.bounceY = Math.abs(s) * lerp(si ? 0.084 : nian ? 0.068 : dusk ? 0.046 : 0.050, si ? 0.146 : nian ? 0.122 : dusk ? 0.086 : 0.092, speed01) * a;
-  p.pitch = ((si ? 0.080 : nian ? 0.075 : dusk ? 0.035 : 0.04) + (si ? 0.068 : nian ? 0.060 : 0.045) * Math.abs(c)) * a;
-  p.squashY = 1.0 + (si ? 0.092 : nian ? 0.072 : 0.058) * (Math.abs(s) - 0.5) * a;
-  p.stretchXZ = 1.0 - (si ? 0.046 : nian ? 0.036 : 0.029) * (Math.abs(s) - 0.5) * a;
+  const rise = s * s;
+  p.walkGrounding = 1;
+  p.roll = (si ? 0.072 : nian ? 0.062 : dusk ? 0.048 : 0.052) * s * a;
+  p.bounceY = (si ? 0.035 : nian ? 0.030 : 0.024) * lerp(0.65, 1, speed01) * rise * a;
+  p.pitch = -(si ? 0.044 : nian ? 0.040 : 0.030) * (1 - 0.45 * rise) * a;
+  p.squashY = 1.0 + (si ? 0.092 : nian ? 0.072 : 0.058) * (rise - 0.5) * a;
+  p.stretchXZ = 1.0 - 0.5 * (p.squashY - 1);
 
-  const stepZ = (si ? 0.134 : nian ? 0.122 : 0.11) * a;
-  const stepY = (si ? 0.096 : nian ? 0.078 : 0.065) * a;
-  const aLift = Math.max(0, s);
-  const bLift = Math.max(0, -s);
-  p.footFL = [0, aLift * stepY,  c * stepZ];
-  p.footBR = [0, aLift * stepY,  c * stepZ];
-  p.footFR = [0, bLift * stepY, -c * stepZ];
-  p.footBL = [0, bLift * stepY, -c * stepZ];
+  // +Z faces forward. Swing each diagonal from rear to front and ease into contact.
+  const stepZ = (si ? 0.075 : nian ? 0.079 : 0.074) * lerp(0.78, 1, speed01) * a;
+  const lift = (si ? 0.080 : nian ? 0.072 : 0.065) * rise * a;
+  p.footFL = [0, s > 0 ? lift : 0, -c * stepZ];
+  p.footBR = [0, s > 0 ? lift : 0, -c * stepZ];
+  p.footFR = [0, s < 0 ? lift : 0,  c * stepZ];
+  p.footBL = [0, s < 0 ? lift : 0,  c * stepZ];
 
   p.tailWag = (si ? -0.50 : nian ? -0.42 : dusk ? -0.34 : -0.32) * Math.sin(phase - 0.65) * lerp(0.35, 1.0, a);
   p.tailLift = ((si ? 0.21 : nian ? 0.16 : dusk ? 0.11 : 0.08) + (si ? 0.11 : nian ? 0.09 : 0.06) * Math.abs(s)) * a;

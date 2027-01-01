@@ -346,6 +346,22 @@ export function preparePaopaoFrame(pose, opts = {}) {
         [0.108, 0.070, 0.116],
       ];
 
+  // Keep the walking feet at their authored heights even as the torso leans
+  // and bobs. Project each ellipsoid onto world up, then shift along that axis.
+  const grounding = clamp(pose.walkGrounding || 0, 0, 1);
+  if (grounding > 0) {
+    const ux = charToWorld[0][1], uy = charToWorld[1][1], uz = charToWorld[2][1];
+    for (let i = 0; i < footC.length; i++) {
+      const c = footC[i], r = footR[i];
+      const height = pose.bounceY + (ux * c[0] + uz * c[2]) * stXZ + uy * c[1] * sqY;
+      const radius = Math.hypot(ux * r[0] * stXZ, uy * r[1] * sqY, uz * r[2] * stXZ);
+      const dy = (c[1] - r[1] - (height - radius)) * grounding;
+      c[0] += dy * ux * invStXZ;
+      c[1] += dy * uy * invSqY;
+      c[2] += dy * uz * invStXZ;
+    }
+  }
+
   const rHeadCap = isSi ? 0.492 : 0.476;
   const rMid = lerp(isSi ? 0.490 : 0.476, isSi ? 0.468 : 0.458, longAmt);
   const rRump = lerp(isSi ? 0.382 : 0.358, isSi ? 0.415 : 0.405, longAmt);
