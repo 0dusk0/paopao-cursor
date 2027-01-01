@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Paopao Cursor",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "identifier": "com.paopao.cursor",
   "build": {
     "beforeDevCommand": "node scripts/dev-server.mjs",
@@ -15,6 +15,7 @@
         "label": "dashboard",
         "title": "龙泡泡指针 · Paopao Cursor",
         "url": "dashboard.html",
+        "backgroundColor": "#eaeaea",
         "width": 1080,
         "height": 700,
         "minWidth": 820,

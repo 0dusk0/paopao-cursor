@@ -24,7 +24,7 @@ export function current(releases) {
 }
 
 function winRow(main, win, base) {
-  const source = exe(win) ? win : main;
+  const source = exe(win) && (!exe(main) || compare(win, main) < 0) ? win : main;
   const files = join(exe(source), link(source, '-setup.exe', '安装版 EXE'), link(source, '.msi', 'MSI'),
     source === win && win && '[版本说明](' + win.html_url + ')');
   return '| Windows x64 | ' + (files || '[Windows 使用说明](' + base + '/tree/windows)') + ' |';

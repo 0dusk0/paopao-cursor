@@ -53,7 +53,7 @@ test('first input restores saved dock, fullscreen, overview and pause release cu
   const cfg = { enabled: true, paopao: 'shu', behaviorMode: 'stationary',
     stationaryPos: { x: 1830, y: 980 }, mark: 'dot' };
   globalThis.localStorage = { getItem: () => JSON.stringify(cfg), setItem() {} };
-  globalThis.window = { innerWidth: 1920, innerHeight: 1080, __TAURI__: {
+  globalThis.window = { addEventListener(k, fn) { handlers[k] = fn; }, innerWidth: 1920, innerHeight: 1080, __TAURI__: {
     event: { async listen(k, f) { handlers[k] = f; }, async emit() {} },
     core: { async invoke(k, p) { if (k === 'sync_runtime_flags') flags.push(p.enabled && !p.keepPointer); } },
   }};
@@ -66,9 +66,18 @@ test('first input restores saved dock, fullscreen, overview and pause release cu
   t.mock.method(PaopaoRig, 'draw', () => {});
   await import('../web/app/overlay_runtime.js');
   const send = p => handlers.input({ payload: { x: 600, y: 400, width: 1920, height: 1080, ...p } });
+  assert.equal(tick, undefined, 'no rendering before the first desktop sample');
+  window.innerWidth = 800;
+  window.innerHeight = 600;
   send({});
-  send({ fullscreen: true });
+  assert.equal(typeof tick, 'function');
+  window.innerWidth = 1920;
+  window.innerHeight = 1080;
+  handlers.resize();
+  assert.deepEqual(flags, [false], 'keep system cursor through loading');
   tick(performance.now() + 20);
+  send({ fullscreen: true });
+  tick(performance.now() + 50);
   assert.equal(pet.style.transform, 'translate3d(1728px, 839px, 0)');
   send({ fullscreen: true });
   send({});
@@ -165,4 +174,58 @@ test('GNOME extension swaps Mutter Wayland right/middle masks and keeps X11 orde
   check({}, waylandCases);
   check({ is_wayland_compositor: () => true }, waylandCases);
   check({ is_wayland_compositor: () => false }, [[0, 0], [0x100, 1], [0x200, 2], [0x400, 4], [0x700, 7]]);
+});
+
+test('native KWin arranges only the matching overlay, before or after script load', () => {
+  const code = readFileSync(new URL('../linux-bridge/kwin/paopao-cursor.js', import.meta.url), 'utf8');
+  const overlay = { pid: 61, caption: 'Paopao Overlay' };
+  const other = { pid: 62, caption: overlay.caption };
+  const dashboard = { pid: 61, caption: 'Dashboard' };
+  let added;
+  const geometry = { x: -800, y: 0, width: 2400, height: 900 };
+  runInNewContext(code, {
+    overlayPid: 61,
+    QTimer: class { timeout = { connect() {} }; start() {} },
+    workspace: {
+      cursorPos: { x: 100, y: 50 }, cursorPosChanged: { connect() {} },
+      virtualScreenGeometry: geometry,
+      windowList: () => [overlay, other, dashboard],
+      windowAdded: { connect(fn) { added = fn; } },
+    },
+    callDBus() {},
+  });
+  assert.equal(overlay.frameGeometry, geometry);
+  assert.equal(other.keepAbove, undefined);
+  assert.equal(dashboard.keepAbove, undefined);
+  const late = { pid: 61, caption: overlay.caption };
+  added(late);
+  assert.equal(late.keepAbove, true);
+});
+
+test('dashboard draws one thumbnail per frame and discards stale preview jobs', () => {
+  const source = readFileSync(new URL('../web/app/dashboard_app.js', import.meta.url), 'utf8');
+  const frames = [], draws = [];
+  const canvas = { getContext: () => ({ clearRect() {} }) };
+  const card = { dataset: { paopao: 'dusk' }, classList: { toggle() {} }, querySelector: () => canvas };
+  const schedule = runInNewContext(
+    source.slice(source.indexOf('let thumbnailKey'), source.indexOf('function drawMarkPreviews')) + '\nscheduleThumbnails;',
+    {
+      requestAnimationFrame: fn => frames.push(fn),
+      $: () => canvas, $$: sel => sel.startsWith('#quick') ? [card] : [],
+      restPose: () => ({}), DEG2RAD: Math.PI / 180,
+      renderOptsFor: (id, cfg) => ({ selected: cfg.paopao }),
+      PaopaoRig: { draw: (_, __, opts) => draws.push(opts.selected) },
+    });
+  schedule({ paopao: 'shu' });
+  frames.shift()();
+  assert.deepEqual(draws, []);
+  frames.shift()();
+  assert.deepEqual(draws, ['shu']);
+  schedule({ paopao: 'nian' });
+  schedule({ paopao: 'nian', volume: 0.1 });
+  assert.equal(frames.length, 1);
+  while (frames.length) frames.shift()();
+  assert.deepEqual(draws, ['shu', 'nian', 'nian']);
+  schedule({ paopao: 'nian', volume: 0.9 });
+  assert.equal(frames.length, 0);
 });

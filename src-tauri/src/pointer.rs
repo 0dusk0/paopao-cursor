@@ -2,6 +2,8 @@
 #[path = "hyprland.rs"]
 pub mod hyprland;
 
+#[cfg(target_os = "linux")]
+use crate::linux_session::{current, Desktop};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -37,6 +39,7 @@ pub struct BridgeStatus {
 
 #[derive(Default)]
 pub struct BridgeShared {
+    #[cfg(target_os = "linux")]
     pub dbus_connected: AtomicBool,
     pub native_connected: AtomicBool,
     pub last_payload: Mutex<Option<PointerPayload>>,
@@ -119,14 +122,13 @@ struct DbusBridge {
 impl DbusBridge {
     #[zbus(name = "Ready")]
     fn ready(&self) {
-        self.shared.dbus_connected.store(true, Ordering::SeqCst);
         self.shared.flags.send_modify(|state| state.connected(true));
-        let _ = self.app.emit("bridge_status", true);
     }
 
     #[zbus(name = "Gone")]
     fn gone(&self) {
         self.shared.dbus_connected.store(false, Ordering::SeqCst);
+        self.set_gnome_visible(false);
         self.shared
             .flags
             .send_modify(|state| state.connected(false));
@@ -164,7 +166,7 @@ impl DbusBridge {
         let h = parts[5].max(1.0);
         let covered = parts[6] > 0.5;
         let mut kde = self.shared.kde.lock().unwrap();
-        self.shared.dbus_connected.store(true, Ordering::Release);
+        let first = !self.shared.dbus_connected.swap(true, Ordering::AcqRel);
         kde.active = parts[7] < 0.0;
         let buttons = if kde.active {
             kde.current()
@@ -195,49 +197,98 @@ impl DbusBridge {
                 dpr: 1.0,
             },
         );
+        drop(kde);
+        if first {
+            self.set_gnome_visible(true);
+            let _ = self.app.emit("bridge_status", true);
+        }
     }
 }
 
 #[cfg(target_os = "linux")]
-async fn setup_linux_desktop_bridge(conn: &zbus::Connection) {
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP")
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if desktop.contains("kde") {
-        let script_path = std::env::temp_dir().join("paopao-cursor-kwin.js");
-        const KWIN_JS: &str = include_str!("../../linux-bridge/kwin/paopao-cursor.js");
-        if std::fs::write(&script_path, KWIN_JS).is_ok() {
-            if let Some(path_str) = script_path.to_str() {
-                let _ = conn
-                    .call_method(
-                        Some("org.kde.KWin"),
-                        "/Scripting",
-                        Some("org.kde.kwin.Scripting"),
-                        "unloadScript",
-                        &("paopao-cursor",),
-                    )
-                    .await;
-                let _ = conn
-                    .call_method(
-                        Some("org.kde.KWin"),
-                        "/Scripting",
-                        Some("org.kde.kwin.Scripting"),
-                        "loadScript",
-                        &(path_str, "paopao-cursor"),
-                    )
-                    .await;
-                let _ = conn
-                    .call_method(
-                        Some("org.kde.KWin"),
-                        "/Scripting",
-                        Some("org.kde.kwin.Scripting"),
-                        "start",
-                        &(),
-                    )
-                    .await;
+impl DbusBridge {
+    fn set_gnome_visible(&self, visible: bool) {
+        use tauri::Manager;
+        let session = current();
+        if session.native && session.desktop == Desktop::Gnome {
+            if let Some(win) = self.app.get_webview_window("overlay") {
+                let _ = if visible { win.show() } else { win.hide() };
             }
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+async fn start_kwin(conn: &zbus::Connection, path: &str) -> zbus::Result<()> {
+    let (name, object, interface) = ("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting");
+    let _ = conn
+        .call_method(
+            Some(name),
+            object,
+            Some(interface),
+            "unloadScript",
+            &("paopao-cursor",),
+        )
+        .await;
+    let id: i32 = conn
+        .call_method(
+            Some(name),
+            object,
+            Some(interface),
+            "loadScript",
+            &(path, "paopao-cursor"),
+        )
+        .await?
+        .body()
+        .deserialize()?;
+    if id < 0 {
+        return Err(zbus::Error::Failure(
+            "KWin rejected the pointer script".into(),
+        ));
+    }
+    conn.call_method(Some(name), object, Some(interface), "start", &())
+        .await?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+async fn run_desktop_bridge(
+    conn: zbus::Connection,
+    shared: Arc<BridgeShared>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // Keep the private script alive while KWin may still be loading it.
+    if current().desktop == Desktop::Plasma {
+        use std::io::Write;
+        let mut script = tempfile::Builder::new().suffix(".js").tempfile()?;
+        if current().native {
+            writeln!(script, "const overlayPid = {};", std::process::id())?;
+        }
+        script.write_all(include_bytes!("../../linux-bridge/kwin/paopao-cursor.js"))?;
+        let path = script.path().to_str().ok_or("Invalid KWin script path")?;
+        // At login the session bus can become available before KWin scripting.
+        'retry: for delay in [0, 300, 900, 1800, 3000] {
+            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+            if shared.dbus_connected.load(Ordering::Acquire) {
+                break;
+            }
+            match tokio::time::timeout(std::time::Duration::from_secs(2), start_kwin(&conn, path))
+                .await
+            {
+                Ok(Ok(())) => {
+                    // A successful start call can precede script evaluation.
+                    for _ in 0..10 {
+                        if shared.dbus_connected.load(Ordering::Acquire) {
+                            break 'retry;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    }
+                }
+                Ok(Err(err)) => eprintln!("[paopao] KWin: {err}"),
+                Err(_) => eprintln!("[paopao] KWin startup timed out"),
+            }
+        }
+    }
+    std::future::pending().await
 }
 
 #[cfg(target_os = "linux")]
@@ -269,9 +320,9 @@ fn write_and_enable_gnome_ext() -> Result<String, String> {
 
 #[cfg(target_os = "windows")]
 #[path = "win32_pointer.rs"]
-mod win32_pointer;
+pub(crate) mod win32_pointer;
 
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 fn spawn_sampler(
     app: AppHandle,
     shared: Arc<BridgeShared>,
@@ -302,36 +353,44 @@ mod macos_pointer;
 pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
     #[cfg(target_os = "linux")]
     {
-        if hyprland::enabled() {
+        if current().hyprland() {
             // Never overwrite compositor coordinates with stale XWayland data.
             return;
         }
-        let app_dbus = app.clone();
-        let shared_dbus = shared.clone();
-        tauri::async_runtime::spawn(async move {
-            let svc = DbusBridge {
-                app: app_dbus,
-                shared: shared_dbus.clone(),
-            };
-            match zbus::connection::Builder::session()
-                .and_then(|b| b.name("com.paopao.cursor"))
-                .and_then(|b| b.serve_at("/", svc))
-            {
-                Ok(builder) => match builder.build().await {
-                    Ok(conn) => {
-                        tauri::async_runtime::spawn(crate::gnome::sync(
-                            conn.clone(),
-                            shared_dbus.flags.subscribe(),
-                        ));
-                        setup_linux_desktop_bridge(&conn).await;
-                        std::future::pending::<()>().await;
-                    }
-                    Err(e) => eprintln!("[paopao] D-Bus build error: {e}"),
-                },
-                Err(e) => eprintln!("[paopao] D-Bus setup error: {e}"),
-            }
-        });
-
+        let session = current();
+        if session.shell_bridge() {
+            let app_dbus = app.clone();
+            let shared_dbus = shared.clone();
+            tauri::async_runtime::spawn(async move {
+                let svc = DbusBridge {
+                    app: app_dbus,
+                    shared: shared_dbus.clone(),
+                };
+                match zbus::connection::Builder::session()
+                    .and_then(|b| b.name("com.paopao.cursor"))
+                    .and_then(|b| b.serve_at("/", svc))
+                {
+                    Ok(builder) => match builder.build().await {
+                        Ok(conn) => {
+                            tauri::async_runtime::spawn(crate::gnome::sync(
+                                conn.clone(),
+                                shared_dbus.flags.subscribe(),
+                            ));
+                            if let Err(err) = run_desktop_bridge(conn, shared_dbus).await {
+                                eprintln!("[paopao] desktop bridge: {err}");
+                            }
+                        }
+                        Err(e) => eprintln!("[paopao] D-Bus build error: {e}"),
+                    },
+                    Err(e) => eprintln!("[paopao] D-Bus setup error: {e}"),
+                }
+            });
+        }
+        if std::env::var_os("DISPLAY").is_none()
+            || (session.native && session.desktop == Desktop::Gnome)
+        {
+            return;
+        }
         let app_x11 = app.clone();
         let shared_x11 = shared.clone();
         std::thread::spawn(move || {
@@ -347,7 +406,6 @@ pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
             let root = screen.root;
             let sw = screen.width_in_pixels as f64;
             let sh = screen.height_in_pixels as f64;
-            shared_x11.native_connected.store(true, Ordering::SeqCst);
 
             let xi_ok = conn
                 .xinput_xi_query_version(2, 0)
@@ -369,7 +427,11 @@ pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
             }
 
             let mut desktop = crate::x11_state::Desktop::new(&conn, root);
-            let toggle = crate::x11_state::bind_toggle(&conn, root);
+            let toggle = if session.wayland && session.desktop == Desktop::Plasma {
+                None // KWin registers the global shortcut.
+            } else {
+                crate::x11_state::bind_toggle(&conn, root)
+            };
             let mut last_toggle = None;
             let mut next_check = std::time::Instant::now();
             let mut fullscreen = false;
@@ -403,7 +465,7 @@ pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
                 }
                 let hide = {
                     let flags = shared_x11.flags.borrow();
-                    !flags.ready && flags.hide
+                    !connected && !flags.ready && flags.hide
                 };
                 desktop.set_hidden(&conn, hide);
                 let use_buttons = connected && shared_x11.kde.lock().unwrap().active;
@@ -440,6 +502,14 @@ pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
                                 kde.x11 = buttons;
                                 supplement(&app_x11, &shared_x11, Some(kde.current()), wheel);
                             } else if sig != last_sig || wheel != 0.0 {
+                                // The shell may have sent its first sample during query_pointer.
+                                let _guard = shared_x11.kde.lock().unwrap();
+                                if shared_x11.dbus_connected.load(Ordering::Acquire) {
+                                    continue;
+                                }
+                                if !shared_x11.native_connected.swap(true, Ordering::AcqRel) {
+                                    let _ = app_x11.emit("bridge_status", true);
+                                }
                                 last_sig = sig;
                                 store_and_emit(
                                     &app_x11,
@@ -493,23 +563,30 @@ pub fn forward_gnome_flags(shared: &Arc<BridgeShared>, hide_cursor: bool, hotkey
 pub fn get_status(shared: &BridgeShared) -> BridgeStatus {
     #[cfg(target_os = "linux")]
     {
-        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-        let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
-        let is_gnome = desktop.to_ascii_lowercase().contains("gnome");
+        let session = current();
+        let is_gnome = session.wayland && session.desktop == Desktop::Gnome;
+        let plasma = session.wayland && session.desktop == Desktop::Plasma;
         let dbus_ok = shared.dbus_connected.load(Ordering::Relaxed);
         let native_ok = shared.native_connected.load(Ordering::Relaxed);
 
-        if hyprland::enabled() {
+        if current().hyprland() {
             return BridgeStatus {
                 backend: "Hyprland IPC".into(),
                 connected: native_ok,
                 can_install_gnome_ext: false,
                 extension_installed: false,
-                message: shared.hypr_error.lock().unwrap().clone(),
+                message: {
+                    let error = shared.hypr_error.lock().unwrap();
+                    if !native_ok && error.is_empty() {
+                        "等待 Hyprland IPC，请检查实例标识和运行目录".into()
+                    } else {
+                        error.clone()
+                    }
+                },
             };
         }
 
-        let ext_dir = std::env::var("HOME").ok().map(|h| {
+        let ext_dir = std::env::var("HOME").ok().filter(|_| is_gnome).map(|h| {
             std::path::PathBuf::from(h)
                 .join(".local/share/gnome-shell/extensions/paopao-cursor@local")
         });
@@ -518,30 +595,37 @@ pub fn get_status(shared: &BridgeShared) -> BridgeStatus {
             .map(|p| p.join("extension.js").exists())
             .unwrap_or(false);
 
-        let (backend, connected) = if dbus_ok {
-            (
-                format!("{} D-Bus", if is_gnome { "GNOME" } else { "Linux" }),
-                true,
-            )
-        } else if native_ok {
-            (
-                if session == "wayland" {
-                    "XWayland".to_string()
-                } else {
-                    "X11".to_string()
-                },
-                true,
-            )
+        let backend = if dbus_ok || (!native_ok && (is_gnome || plasma)) {
+            if is_gnome {
+                "GNOME Wayland"
+            } else if plasma {
+                "KDE Plasma 6 · KWin"
+            } else {
+                "Linux D-Bus"
+            }
+        } else if session.wayland {
+            "XWayland"
         } else {
-            (format!("{} ({})", desktop, session), false)
+            "X11"
+        };
+        let message = if dbus_ok {
+            ""
+        } else if is_gnome {
+            "全局跟随需要启用 GNOME 扩展"
+        } else if plasma {
+            "等待 KWin 脚本连接"
+        } else if session.wayland && native_ok {
+            "仅能获取 XWayland 提供的位置"
+        } else {
+            ""
         };
 
         BridgeStatus {
-            backend,
-            connected,
+            backend: backend.into(),
+            connected: dbus_ok || native_ok,
             can_install_gnome_ext: is_gnome,
             extension_installed: ext_installed,
-            message: String::new(),
+            message: message.into(),
         }
     }
 

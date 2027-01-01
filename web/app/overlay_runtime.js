@@ -1,5 +1,6 @@
 import { PaopaoTeam } from '../engine/paopao_team.js';
 import { createFrameGate } from './frame_gate.js';
+import { updatePointerPosition } from './pointer_position.js';
 import { PaopaoRig } from '../engine/paopao_rig.js';
 import { PaopaoController } from '../engine/paopao_controller.js';
 import { PaopaoAudioEngine } from '../engine/audio_engine.js';
@@ -14,6 +15,7 @@ const canvases = [paopaoCanvas];
 const markCtx = markCanvas.getContext('2d');
 
 const isTauri = store.isTauri;
+const windowsDesktop = isTauri && /Windows/i.test(globalThis.navigator?.userAgent);
 if (!isTauri) {
   document.body.classList.add('browser-preview');
   const btn = document.getElementById('hud-paopao');
@@ -59,15 +61,54 @@ let curOpacity = 1.0;
 let lastFrameMs = performance.now();
 const shouldRender = createFrameGate();
 let gotFirstInput = false;
+let firstFrameDrawn = false;
 let renderFailed = false;
+let suspended = false;
+function isHidden(cfg) {
+  return !cfg.enabled || input.covered || (cfg.hideInFullscreen && input.fullscreen);
+}
+
+function resumeIfVisible(cfg) {
+  if (!suspended || isHidden(cfg)) return;
+  suspended = false;
+  lastFrameMs = performance.now();
+  requestAnimationFrame(tick);
+}
 let lastFlags = '';
+let arrowKey = '';
+let nativeArrow = false;
+let arrowQueue = Promise.resolve();
+
+// Only update the native cursor when its appearance or visibility changes.
+function syncArrow(cfg, enabled) {
+  if (!windowsDesktop) return;
+  const ink = cfg.markInk?.[cfg.mark] || null;
+  const size = Math.min(42, Math.round(28 * Math.sqrt(cfg.sizePct / 100) * cfg.markSize));
+  const key = enabled && cfg.mark !== 'own' ? JSON.stringify([cfg.mark, cfg.paopao, ink, size]) : '';
+  if (key === arrowKey) return;
+  arrowKey = key;
+  arrowQueue = arrowQueue.then(async () => {
+    if (key !== arrowKey) return;
+    let pixels = null;
+    if (key) {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 48;
+      const ctx = canvas.getContext('2d');
+      ClickMark.draw(ctx, { x: 24, y: 24, size, mark: cfg.mark, paopao: cfg.paopao, ink });
+      pixels = Array.from(ctx.getImageData(0, 0, 48, 48).data);
+    }
+    nativeArrow = await store.invoke('set_windows_arrow', { pixels });
+  }).catch(() => { nativeArrow = false; });
+}
+
 function syncCursor(cfg) {
   if (!isTauri) return;
   const flags = {
-    enabled: !renderFailed && gotFirstInput && cfg.enabled && !input.covered && !(cfg.hideInFullscreen && input.fullscreen),
+    enabled: !renderFailed && (windowsDesktop ? gotFirstInput : firstFrameDrawn) && cfg.enabled && !input.covered && !(cfg.hideInFullscreen && input.fullscreen),
     keepPointer: cfg.mark === 'own',
     hotkey: cfg.hotkey,
   };
+  syncArrow(cfg, flags.enabled);
   const key = JSON.stringify(flags);
   if (key === lastFlags) return;
   lastFlags = key;
@@ -78,6 +119,7 @@ function syncCursor(cfg) {
 let lastMarkKey = '';
 
 function syncSettingsToRuntime(cfg) {
+  resumeIfVisible(cfg);
   audio.setConfig({ enabled: cfg.sound, volume: cfg.volume, paopao: cfg.paopao });
   restoreDock(cfg);
   syncCursor(cfg);
@@ -120,18 +162,21 @@ store.listen('dock', (p) => {
 
 
 if (isTauri) {
+  let lastPointer;
+  window.addEventListener('resize', () => {
+    if (lastPointer) {
+      updatePointerPosition(input, lastPointer, window);
+      if (store.now.behaviorMode === 'follow') controller.reset(input.cursorX, input.cursorY);
+    }
+    restoreDock(store.now);
+  });
   Promise.resolve(store.listen('input', (p) => {
     if (!p) return;
-    if (p.width > 0 && p.height > 0 && window.innerWidth > 0 && window.innerHeight > 0) {
-      input.cursorX = ((p.x - (p.originX || 0)) / p.width) * window.innerWidth;
-      input.cursorY = ((p.y - (p.originY || 0)) / p.height) * window.innerHeight;
-    } else {
-      const dpr = p.dpr || window.devicePixelRatio || 1;
-      input.cursorX = p.x / dpr;
-      input.cursorY = p.y / dpr;
-    }
+    lastPointer = p;
+    updatePointerPosition(input, p, window);
     if (!gotFirstInput) {
       gotFirstInput = true;
+      requestAnimationFrame(tick);
       controller.reset(input.cursorX, input.cursorY);
       restoreDock(store.now);
     }
@@ -140,6 +185,7 @@ if (isTauri) {
     input.covered = !!p.covered;
     input.busy = !!p.busy;
     syncCursor(store.now);
+    resumeIfVisible(store.now);
 
     const btns = p.buttons | 0;
     const leftDown = (btns & 1) !== 0;
@@ -149,6 +195,10 @@ if (isTauri) {
     const prevMid = (prevButtons & 2) !== 0;
     const prevRight = (prevButtons & 4) !== 0;
     input.leftDown = leftDown;
+    if (suspended) {
+      prevButtons = btns;
+      return;
+    }
     if (leftDown && !prevLeft) { input.leftClicked = true; lastClickMs = performance.now(); }
     if (midDown && !prevMid) { input.middleClicked = true; lastClickMs = performance.now(); }
     if (rightDown && !prevRight) { input.rightClicked = true; lastClickMs = performance.now(); }
@@ -191,7 +241,7 @@ if (isTauri) {
 }
 
 function drawClickMark(nowMs, cfg, visible) {
-  const showMark = visible && cfg.mark !== 'own';
+  const showMark = visible && !nativeArrow && cfg.mark !== 'own';
   markCanvas.style.opacity = showMark ? '1' : '0';
   if (!showMark) return;
 
@@ -228,7 +278,11 @@ function drawClickMark(nowMs, cfg, visible) {
 function tick(nowMs) {
   try {
     renderFrame(nowMs);
-    requestAnimationFrame(tick);
+    if (!firstFrameDrawn) {
+      firstFrameDrawn = true;
+      syncCursor(store.now);
+    }
+    if (!suspended) requestAnimationFrame(tick);
   } catch (error) {
     renderFailed = true;
     syncCursor(store.now);
@@ -246,7 +300,7 @@ function renderFrame(nowMs) {
   const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
   lastFrameMs = nowMs;
 
-  const hidden = !cfg.enabled || input.covered || (cfg.hideInFullscreen && input.fullscreen);
+  const hidden = isHidden(cfg);
   const normalOp = cfg.normalOpacityPct / 100;
   const textOp = input.textCursor ? (cfg.textOpacityPct / 100) : 1.0;
   const targetOp = hidden ? 0.0 : Math.min(normalOp, textOp);
@@ -255,6 +309,7 @@ function renderFrame(nowMs) {
   drawClickMark(nowMs, cfg, !hidden);
 
   if (curOpacity < 0.01) {
+    suspended = hidden;
     for (const canvas of canvases) canvas.style.opacity = '0';
     audio.syncLoop('');
 
@@ -313,6 +368,7 @@ function drawMember(paopaoCanvas, out, cfg, cssSize) {
   paopaoCtx.setTransform(1, 0, 0, 1, 0, 0);
   paopaoCtx.clearRect(0, 0, pxSize, pxSize);
   PaopaoRig.draw(paopaoCtx, out.pose, {
+    live: windowsDesktop,
     paopao: out.paopao,
     width: pxSize,
     height: pxSize,
@@ -337,4 +393,4 @@ function drawMember(paopaoCanvas, out, cfg, cssSize) {
   paopaoCanvas.style.transform = `translate3d(${left}px, ${top}px, 0)`;
 }
 
-requestAnimationFrame(tick);
+if (!isTauri) requestAnimationFrame(tick);

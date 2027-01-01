@@ -1,5 +1,13 @@
 import { preparePaopaoFrame } from './paopao_frame.js';
 
+export function supportsDesktopShader(gl) {
+  // WebView2 can silently fall back to D3D11 or a software adapter. Check
+  // before submitting the shader, since compile itself may block the UI.
+  const ext = gl.getExtension('WEBGL_debug_renderer_info');
+  const renderer = ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL);
+  return /Vulkan/i.test(renderer) && !/SwiftShader|llvmpipe|WARP|Microsoft Basic/i.test(renderer);
+}
+
 const VERT_SRC = `
 attribute vec2 aPos;
 void main() {
@@ -1951,10 +1959,10 @@ export class PaopaoWebGLRenderer {
     this._init();
   }
 
-  _init() {
+  _init(restoredCanvas = null) {
     if (typeof document === 'undefined') return;
     try {
-      const canvas = document.createElement('canvas');
+      const canvas = restoredCanvas || document.createElement('canvas');
       canvas.width = 256;
       canvas.height = 256;
       const gl = canvas.getContext('webgl', {
@@ -1966,6 +1974,19 @@ export class PaopaoWebGLRenderer {
         preserveDrawingBuffer: true,
       });
       if (!gl) return;
+      if (globalThis.window?.__TAURI__ && /Windows/i.test(globalThis.navigator?.userAgent)
+          && !supportsDesktopShader(gl)) {
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        return;
+      }
+      if (!restoredCanvas) {
+        canvas.addEventListener('webglcontextlost', event => {
+          event.preventDefault(); // Allow WebView2 to restore the context.
+          this.available = false;
+        });
+        // All programs, buffers and uniform locations are invalid after a reset.
+        canvas.addEventListener('webglcontextrestored', () => this._init(canvas));
+      }
 
       const vs = compileShader(gl, gl.VERTEX_SHADER, VERT_SRC);
       const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SRC);

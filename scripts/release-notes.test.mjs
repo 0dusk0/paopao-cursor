@@ -23,3 +23,14 @@ test('separate platform tags, actual files, numeric ordering and idempotent arch
   assert.match(old.body,/original/);
   assert.equal(historical(old,base),null);
 });
+
+test('unified v1.0.9 links its own Windows files instead of the older dedicated release', () => {
+  const main = release('v1.0.9', 'PaopaoCursor-windows-x64.exe', 'app.msi', 'app-setup.exe');
+  const old = release('windows-v1.0.8', 'PaopaoCursor-windows-x64.exe');
+  main.body = render(main, old, base, '启动优化');
+  const body = refresh(main, old, base);
+  assert.match(body, /v1.0.9\/PaopaoCursor-windows-x64.exe/);
+  assert.match(body, /app.msi/);
+  assert.match(body, /app-setup.exe/);
+  assert.doesNotMatch(body, /windows-v1.0.8/);
+});

@@ -45,3 +45,18 @@ if (typeof registerShortcut === 'function') {
   registerShortcut('PaopaoCursorToggle', 'Pause Paopao Cursor', 'Alt+Shift+D',
     () => callDBus(APP, '/', APP, 'Key'));
 }
+
+
+// Only the native Wayland launcher supplies a PID. XWayland uses override-redirect.
+if (typeof overlayPid !== 'undefined') {
+  function arrange(win) {
+    if (win.pid !== overlayPid || win.caption !== 'Paopao Overlay') return;
+    win.keepAbove = true;
+    win.onAllDesktops = true;
+    win.skipTaskbar = true;
+    win.skipSwitcher = true;
+    win.frameGeometry = workspace.virtualScreenGeometry;
+  }
+  workspace.windowAdded.connect(arrange);
+  workspace.windowList().forEach(arrange);
+}

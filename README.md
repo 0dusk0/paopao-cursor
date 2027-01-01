@@ -1,6 +1,6 @@
 # 龙泡泡指针 · Paopao Cursor
 
-> **Windows 用户**请前往 [Windows 专用分支](https://github.com/0dusk0/paopao-cursor/tree/windows) 查看使用说明，或[下载 Windows x64 便携版](https://github.com/0dusk0/paopao-cursor/releases/tag/windows-v1.0.8)。
+> **Windows x64** 从 [v1.0.9 全平台发布页](https://github.com/0dusk0/paopao-cursor/releases/tag/v1.0.9) 下载便携版或安装包。需要 Microsoft Edge WebView2 Runtime。
 
 夕、黍、年、祀和令，五只龙泡泡可以单独行动，也能结队跟随鼠标。原生支持 Linux（Hyprland、GNOME Wayland、KDE Plasma 6、X11），可在浏览器中预览。
 
@@ -21,7 +21,7 @@
 | :---: |
 | ![令泡泡动态九宫格](docs/grid_ling.gif) |
 
-[下载五角色 GIF 合集](https://github.com/0dusk0/paopao-cursor/releases/download/v1.0.8/PaopaoCursor-1.0.8-gifs.zip)
+[下载五角色 GIF 合集](https://github.com/0dusk0/paopao-cursor/releases/download/v1.0.9/PaopaoCursor-1.0.9-gifs.zip)
 
 <details>
 <summary>展开查看五角色 12 宫格全角度高清静态图</summary>
@@ -60,6 +60,7 @@
 
 | 平台 | 发行文件 | 说明 |
 | :--- | :--- | :--- |
+| **Windows x64** | `PaopaoCursor-windows-x64.exe` | 便携版直接运行，也可选择安装版 EXE 或 MSI |
 | **Linux (x64 单文件)** | `PaopaoCursor-linux-x64.AppImage` | 赋予可执行权限（`chmod +x`）后直接运行 |
 | **Linux (Ubuntu / Debian)** | `PaopaoCursor-linux-x64.deb` | `sudo apt install ./PaopaoCursor-linux-x64.deb` |
 | **Linux 便携包** | `PaopaoCursor-linux-x64-portable.tar.gz` | 解压后运行 `./PaopaoCursor`（内含 Hyprland、GNOME 和 KDE 桥接脚本） |
@@ -68,6 +69,12 @@
 
 
 ---
+
+### Windows 开机自启动
+
+打开「设置 → 声音与系统 → 开机自启动」。默认关闭，启用后只为当前用户登记登录启动项，无需管理员权限。登录时直接运行泡泡和托盘，不加载控制面板。单击托盘图标或再次运行程序可打开面板。退出应用不会取消自启动。
+
+请先把便携版放在固定位置。移动后可在新位置重新开启以更新路径，卸载或删除前请先关闭此开关。若 Windows 在任务管理器的「启动应用」中禁用了该项目，请在那里恢复启用。
 
 ## 构建方法（从源码编译）
 
@@ -129,12 +136,20 @@ npm run preview-sheet
 
 ### 5. Linux 桌面桥接
 
+#### Linux 启动与显示后端
+
+控制面板先显示控件，再逐帧生成预览。悬浮层收到首个指针坐标后开始绘制。自定义指针完成首次绘制前会保留系统光标。托盘服务的检测在 Wayland 会话中异步进行，托盘尚未就绪时关闭面板会退出程序。
+
+- Hyprland 优先使用原生 Wayland，首次定位后再检测全屏状态。缺少 layer-shell 时保留控制面板并提示原因。
+- GNOME Wayland 和 Plasma 6 在有 XWayland 时优先用它承载悬浮窗，仍由扩展或 KWin 提供全局坐标。可用 `GDK_BACKEND=wayland paopao-cursor` 指定原生窗口。原生 GNOME 在扩展发来坐标前不会显示悬浮层。KWin 脚本启动失败时会有限次重试。
+- X11 会话直接采样 X11，不启动桌面扩展桥接。程序保留用户显式设置的 `GDK_BACKEND`。面板显示 XWayland 时，原生 Wayland 窗口内的跟随可能受限。
+
 #### Arch Linux 与 Hyprland
 
 在 Hyprland 会话的终端内运行。用本地打包命令生成的安装包可直接安装，以下命令从项目根目录执行。
 
 ```bash
-sudo pacman -U dist/paopao-cursor-1.0.8-1-x86_64.pkg.tar.zst
+sudo pacman -U dist/paopao-cursor-1.0.9-1-x86_64.pkg.tar.zst
 paopao-cursor
 ```
 

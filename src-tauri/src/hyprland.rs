@@ -13,12 +13,6 @@ use std::{
 };
 use tauri::{AppHandle, Emitter};
 
-pub fn enabled() -> bool {
-    env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
-        && env::var_os("WAYLAND_DISPLAY").is_some()
-        && env::var_os("GDK_BACKEND").as_deref() != Some("x11".as_ref())
-}
-
 type Window = *mut gtk::ffi::GtkWindow;
 type SetMonitor = unsafe extern "C" fn(Window, *mut gdk::ffi::GdkMonitor);
 
@@ -147,7 +141,8 @@ fn sample(path: PathBuf, tx: Sender) {
     let mut last_move = Instant::now();
     while !tx.is_closed() {
         let cursor = query::<Cursor>(&path, b"j/cursorpos").ok();
-        if cursor.is_some() && Instant::now() >= next_check {
+        // Publish the first position before waiting on a second IPC round trip.
+        if cursor.is_some() && matches!(last, Some(Some(_))) && Instant::now() >= next_check {
             fullscreen =
                 query::<Workspace>(&path, b"j/activeworkspace").is_ok_and(|ws| ws.hasfullscreen);
             next_check = Instant::now() + Duration::from_millis(250);
