@@ -2,20 +2,16 @@ name: Release
 
 on:
   push:
-    branches: [main]
-    paths: [".github/workflows/release.yml"]
     tags:
       - 'v*'
   workflow_dispatch:
     inputs:
       tag:
         description: 'Release tag'
-        required: false
-        default: 'v1.0.8'
+        required: true
 
 jobs:
   build:
-    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, '[rebuild v1.0.8]')
     strategy:
       fail-fast: false
       matrix:
@@ -41,7 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref_type == 'tag' && github.ref || format('refs/tags/{0}', inputs.tag || 'v1.0.8') }}
+          ref: ${{ github.ref_type == 'tag' && github.ref || format('refs/tags/{0}', inputs.tag) }}
           persist-credentials: false
 
       - uses: actions/setup-node@v4
@@ -76,7 +72,7 @@ jobs:
       - name: Test frontend and desktop bridge
         if: matrix.id == 'linux-x64'
         run: |
-          npm test
+          node --test
           cd src-tauri
           env -u WAYLAND_DISPLAY xvfb-run -a cargo test --release --locked -- --include-ignored
 
@@ -149,63 +145,32 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-latest
+    concurrency:
+      group: paopao-release-notes
+      cancel-in-progress: false
     permissions:
       contents: write
+    env:
+      RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: actions/download-artifact@v4
         with:
-          path: all-assets
           merge-multiple: true
-
-      - name: Generate checksums and release notes
-        env:
-          INPUT_TAG: ${{ inputs.tag || 'v1.0.8' }}
-        shell: bash
+          path: all-assets
+      - name: Validate release and prepare assets
         run: |
-          TAG="$GITHUB_REF_NAME"
-          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
-            TAG="$INPUT_TAG"
-          fi
-          [[ "$TAG" == "v$(node -p "require('./package.json').version")" ]]
-          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
-          zip -j "all-assets/PaopaoCursor-${TAG#v}-gifs.zip" docs/grid_*.gif
+          node --test scripts/release-notes.test.mjs
+          [[ "$RELEASE_TAG" == "v$(git show "$RELEASE_TAG:package.json" | node -p 'JSON.parse(require("fs").readFileSync(0)).version')" ]]
+          zip -j "all-assets/PaopaoCursor-${RELEASE_TAG#v}-gifs.zip" docs/grid_*.gif
           (cd all-assets && sha256sum * > SHA256SUMS.txt)
-          cat <<'EOF' > release-notes.md
-          ## 更新
-
-          * 新增令泡泡。金环套在尾巴上，葫芦和流苏随步伐摆动。
-          * 祀泡泡的金珠串恢复到右角根部，调整另一侧吊牌的摆动空间。
-          * 队伍最多支持 5 只。快速折返时提前侧移并拉开间距，停稳后减少反复转头。
-          * 五角色动态九宫格收录在 `PaopaoCursor-1.0.8-gifs.zip`。
-
-          ## 下载
-
-          | 系统 | 文件 |
-          | --- | --- |
-          | Windows x64 | 便携版 `.exe`，安装版 `-setup.exe` 或 `.msi` |
-          | macOS | Apple Silicon 选 `macos-aarch64`，Intel 选 `macos-x64` |
-          | Arch Linux x64 | `.pkg.tar.zst` |
-          | Debian / Ubuntu x64 | `.deb` |
-          | 其他 Linux x64 | `.AppImage` 或 `-portable.tar.gz` |
-
-          在「偏好设置 → 行为」中设置队伍。数量包含队长。
-
-          Arch 用户在下载目录运行 `sudo pacman -U ./paopao-cursor-1.0.8-1-x86_64.pkg.tar.zst`，再在 Hyprland 会话中运行 `paopao-cursor`。全局按键与滚轮互动需另行[配置绑定](https://github.com/0dusk0/paopao-cursor/blob/v1.0.8/README.md#arch-linux-与-hyprland)。
-
-          下载后可用 `SHA256SUMS.txt` 核对文件。
-
-          ## 致谢与声明
-
-          * 桌面光标伴侣交互创意致敬 Bitan Paul（[@bitan_builds](https://x.com/bitan_builds)）的 *Cat Cursor* 概念。
-          * 年泡泡与黍泡泡造型及参考实现来源：[leaf0329/longpaopao-cursor](https://github.com/leaf0329/longpaopao-cursor)。
-          * 本项目为纯个人兴趣制作的**非商业同人开源小工具**，角色原型灵感源自《明日方舟》与《明日方舟：终末地》岁家龙泡泡相关设定，角色版权归原版权方所有；项目代码采用 MIT License 开源。
-          EOF
-
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.RELEASE_TAG }}
-          name: 龙泡泡桌面指针 ${{ env.RELEASE_TAG }}
-          body_path: release-notes.md
-          make_latest: true
-          files: all-assets/*
+      - name: Publish and refresh platform links
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/publish-release.mjs
