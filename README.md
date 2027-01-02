@@ -1,6 +1,6 @@
 # 龙泡泡指针 · Paopao Cursor
 
-> **Windows x64** 从 [v2.0.0 全平台发布页](https://github.com/0dusk0/paopao-cursor/releases/tag/v2.0.0) 下载便携版或安装包。需要 Microsoft Edge WebView2 Runtime。
+> **Windows x64** 从 [v2.0.0 全平台发布页](https://github.com/0dusk0/paopao-cursor/releases/tag/v2.0.0) 下载exe或安装包。
 
 夕、黍、年、祀、令、那么长龙泡泡和望，七只龙泡泡可以单独行动，也能结队跟随鼠标。原生支持 Linux（Hyprland、GNOME Wayland、KDE Plasma 6、X11），可在浏览器中预览。
 
