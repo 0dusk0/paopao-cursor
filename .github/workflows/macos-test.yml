@@ -1,0 +1,206 @@
+name: macOS Test & Smoke
+
+on:
+  push:
+    branches: [windows]
+    paths:
+      - '.github/workflows/macos-test.yml'
+  workflow_dispatch:
+    inputs:
+      build_x64:
+        description: 'Also build Intel (x86_64-apple-darwin) package'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  macos-aarch64:
+    name: macOS Apple Silicon (test + smoke + package)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Run frontend tests
+        run: node --test
+
+      - name: Run Rust tests on macOS
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Build macOS Apple Silicon bundle
+        run: npx -y @tauri-apps/cli@2 build --features custom-protocol --target aarch64-apple-darwin
+
+      - name: Smoke test app startup and capture diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p smoke-logs
+
+          APP_PATH=""
+          for app in src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app; do
+            if [ -d "$app" ]; then
+              APP_PATH="$app"
+              break
+            fi
+          done
+          if [ -z "$APP_PATH" ]; then
+            echo "No .app bundle found" | tee smoke-logs/summary.txt
+            exit 1
+          fi
+
+          EXEC_NAME=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP_PATH/Contents/Info.plist")
+          BIN="$APP_PATH/Contents/MacOS/$EXEC_NAME"
+          test -x "$BIN"
+
+          {
+            echo "=== App Bundle ==="
+            echo "$APP_PATH"
+            echo "=== Executable ==="
+            echo "$BIN"
+            echo "=== Architecture (lipo -info) ==="
+            lipo -info "$BIN"
+            echo "=== Linked Libraries (otool -L) ==="
+            otool -L "$BIN"
+            echo "=== Info.plist ==="
+            plutil -p "$APP_PATH/Contents/Info.plist"
+          } > smoke-logs/bundle-info.txt
+
+          "$BIN" > smoke-logs/stdout.log 2> smoke-logs/stderr.log &
+          APP_PID=$!
+          echo "Started PID=$APP_PID" | tee smoke-logs/summary.txt
+
+          sleep 6
+
+          if ! kill -0 "$APP_PID" 2>/dev/null; then
+            wait "$APP_PID" || STATUS=$?
+            echo "App exited prematurely with status ${STATUS:-unknown}" | tee -a smoke-logs/summary.txt
+            echo "=== stderr ==="
+            cat smoke-logs/stderr.log || true
+            exit 1
+          fi
+
+          ps -p "$APP_PID" -o pid,ppid,%cpu,%mem,etime,comm > smoke-logs/process.txt
+          cat smoke-logs/process.txt
+
+          if screencapture -x smoke-logs/desktop.png 2> smoke-logs/screencapture.err; then
+            echo "Desktop screenshot captured" | tee -a smoke-logs/summary.txt
+          else
+            echo "screencapture skipped or blocked by runner permissions (see screencapture.err)" | tee -a smoke-logs/summary.txt
+          fi
+
+          kill -TERM "$APP_PID" 2>/dev/null || true
+          for _ in 1 2 3 4 5; do
+            if ! kill -0 "$APP_PID" 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          if kill -0 "$APP_PID" 2>/dev/null; then
+            kill -KILL "$APP_PID" 2>/dev/null || true
+          fi
+          wait "$APP_PID" 2>/dev/null || true
+
+          if grep -Eq 'thread .* panicked|SIGSEGV|SIGABRT' smoke-logs/stderr.log; then
+            echo "Panic or crash detected in stderr.log" | tee -a smoke-logs/summary.txt
+            cat smoke-logs/stderr.log
+            exit 1
+          fi
+
+          echo "Smoke test passed" | tee -a smoke-logs/summary.txt
+
+      - name: Collect macOS Apple Silicon packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p macos-artifacts
+          for f in src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg; do
+            if [ -f "$f" ]; then
+              cp "$f" "macos-artifacts/PaopaoCursor-macos-aarch64.dmg"
+            fi
+          done
+          if [ -z "$(ls -A macos-artifacts)" ]; then
+            for app in src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app; do
+              if [ -d "$app" ]; then
+                tar -czf "macos-artifacts/PaopaoCursor-macos-aarch64.app.tar.gz" -C "$(dirname "$app")" "$(basename "$app")"
+              fi
+            done
+          fi
+          ls -lh macos-artifacts
+
+      - name: Upload smoke diagnostics and screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-smoke-diagnostics
+          path: smoke-logs/*
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Upload macOS Apple Silicon package
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-aarch64-test
+          path: macos-artifacts/*
+          retention-days: 14
+          if-no-files-found: error
+
+  macos-x64:
+    name: macOS Intel x64 (package)
+    if: ${{ inputs.build_x64 == true }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+
+      - name: Build macOS Intel x64 bundle
+        run: npx -y @tauri-apps/cli@2 build --features custom-protocol --target x86_64-apple-darwin
+
+      - name: Collect macOS Intel x64 packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p macos-artifacts
+          for f in src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg; do
+            if [ -f "$f" ]; then
+              cp "$f" "macos-artifacts/PaopaoCursor-macos-x64.dmg"
+            fi
+          done
+          if [ -z "$(ls -A macos-artifacts)" ]; then
+            for app in src-tauri/target/x86_64-apple-darwin/release/bundle/macos/*.app; do
+              if [ -d "$app" ]; then
+                tar -czf "macos-artifacts/PaopaoCursor-macos-x64.app.tar.gz" -C "$(dirname "$app")" "$(basename "$app")"
+              fi
+            done
+          fi
+          ls -lh macos-artifacts
+
+      - name: Upload macOS Intel x64 package
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-x64-test
+          path: macos-artifacts/*
+          retention-days: 14
+          if-no-files-found: error
