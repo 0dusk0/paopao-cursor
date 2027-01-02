@@ -5,13 +5,14 @@ use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 use tauri::Manager;
 use windows_sys::Win32::{
-    Foundation::{POINT, RECT},
+    Foundation::{HWND, POINT, RECT},
     Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST},
     System::LibraryLoader::GetModuleHandleW,
     UI::{
         Input::KeyboardAndMouse::{
-            GetAsyncKeyState, RegisterHotKey, MOD_ALT, MOD_NOREPEAT, MOD_SHIFT,
+            GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT,
         },
+        Input::{RegisterRawInputDevices, RAWINPUTDEVICE, RIDEV_INPUTSINK},
         WindowsAndMessaging::*,
     },
 };
@@ -19,7 +20,7 @@ use windows_sys::Win32::{
 static WHEEL: AtomicI32 = AtomicI32::new(0);
 
 static SAMPLER: OnceLock<Thread> = OnceLock::new();
-static HOOK_ACTIVE: AtomicBool = AtomicBool::new(false);
+static RAW_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn virtual_screen() -> (i32, i32, i32, i32) {
     unsafe {
@@ -33,124 +34,184 @@ pub(crate) fn virtual_screen() -> (i32, i32, i32, i32) {
     }
 }
 
-unsafe extern "system" fn mouse(code: i32, msg: usize, data: isize) -> isize {
-    if code == HC_ACTION as i32 && msg == WM_MOUSEWHEEL as usize {
-        let delta = ((*(data as *const MSLLHOOKSTRUCT)).mouseData >> 16) as i16;
-        WHEEL.fetch_sub(delta as i32, Ordering::Relaxed);
-    }
-    // A wake token survives the race between sampling and parking.
-    if code == HC_ACTION as i32 {
-        if let Some(sampler) = SAMPLER.get() {
-            sampler.unpark();
+static LISTENER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+struct ButtonEdge {
+    bit: u32,
+    down: bool,
+    point: POINT,
+}
+static EDGES: Mutex<std::collections::VecDeque<ButtonEdge>> =
+    Mutex::new(std::collections::VecDeque::new());
+const RELOAD: u32 = WM_APP + 1;
+
+pub fn reload_shortcut() {
+    let id = LISTENER.load(Ordering::Acquire);
+    if id != 0 {
+        unsafe {
+            PostThreadMessageW(id, RELOAD, 0, 0);
         }
     }
-    CallNextHookEx(null_mut(), code, msg, data)
 }
 
-fn listen(app: AppHandle) {
-    unsafe {
-        let registered = RegisterHotKey(
-            null_mut(),
-            1,
-            MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
-            b'D' as u32,
-        ) != 0;
-        if !registered {
-            eprintln!("Pause shortcut: {}", std::io::Error::last_os_error());
-        }
-        let hook = SetWindowsHookExW(
-            WH_MOUSE_LL,
-            Some(mouse),
-            GetModuleHandleW(std::ptr::null()),
-            0,
+unsafe extern "system" fn raw_window(hwnd: HWND, msg: u32, w: usize, l: isize) -> isize {
+    if msg == WM_INPUT {
+        use windows_sys::Win32::UI::Input::*;
+        let mut raw = RAWINPUT::default();
+        let mut size = std::mem::size_of::<RAWINPUT>() as u32;
+        let read = GetRawInputData(
+            l as HRAWINPUT,
+            RID_INPUT,
+            (&mut raw as *mut RAWINPUT).cast(),
+            &mut size,
+            std::mem::size_of::<RAWINPUTHEADER>() as u32,
         );
-        if hook.is_null() {
-            eprintln!("Mouse wheel hook: {}", std::io::Error::last_os_error());
-            if !registered {
-                return;
+        if read != u32::MAX && raw.header.dwType == RIM_TYPEMOUSE {
+            let data = raw.data.mouse.Anonymous.Anonymous;
+            let flags = data.usButtonFlags as u32;
+            if flags & RI_MOUSE_WHEEL != 0 {
+                WHEEL.fetch_sub(data.usButtonData as i16 as i32, Ordering::Relaxed);
+            }
+            if flags & 63 != 0 {
+                // Keep the event position even if the cursor moves before sampling.
+                let pos = GetMessagePos();
+                let point = POINT { x: pos as i16 as i32, y: (pos >> 16) as i16 as i32 };
+                let mut edges = EDGES.lock().unwrap();
+                for (bit, down, up) in [
+                    (1, RI_MOUSE_LEFT_BUTTON_DOWN, RI_MOUSE_LEFT_BUTTON_UP),
+                    (2, RI_MOUSE_MIDDLE_BUTTON_DOWN, RI_MOUSE_MIDDLE_BUTTON_UP),
+                    (4, RI_MOUSE_RIGHT_BUTTON_DOWN, RI_MOUSE_RIGHT_BUTTON_UP),
+                ] {
+                    if flags & down != 0 {
+                        edges.push_back(ButtonEdge { bit, down: true, point });
+                    }
+                    if flags & up != 0 {
+                        edges.push_back(ButtonEdge { bit, down: false, point });
+                    }
+                }
+            }
+            if let Some(sampler) = SAMPLER.get() {
+                sampler.unpark();
             }
         }
-        HOOK_ACTIVE.store(!hook.is_null(), Ordering::Relaxed);
+    }
+    DefWindowProcW(hwnd, msg, w, l)
+}
+
+fn listen(app: AppHandle, shared: Arc<BridgeShared>) {
+    unsafe {
+        let name = windows_sys::w!("PaopaoRawInput");
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(raw_window),
+            lpszClassName: name,
+            hInstance: GetModuleHandleW(std::ptr::null()),
+            ..Default::default()
+        };
+        RegisterClassW(&class);
+        let hwnd = CreateWindowExW(
+            0,
+            name,
+            name,
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            null_mut(),
+            class.hInstance,
+            std::ptr::null(),
+        );
+        let device = RAWINPUTDEVICE {
+            usUsagePage: 1,
+            usUsage: 2,
+            dwFlags: RIDEV_INPUTSINK,
+            hwndTarget: hwnd,
+        };
+        let active = !hwnd.is_null()
+            && RegisterRawInputDevices(&device, 1, std::mem::size_of_val(&device) as u32) != 0;
+        RAW_ACTIVE.store(active, Ordering::Release);
+        if !active {
+            eprintln!("Raw Input: {}", std::io::Error::last_os_error());
+        }
+        LISTENER.store(
+            windows_sys::Win32::System::Threading::GetCurrentThreadId(),
+            Ordering::Release,
+        );
+        let register = || {
+            let key = *shared.shortcut.lock().unwrap();
+            UnregisterHotKey(null_mut(), 1);
+            if RegisterHotKey(null_mut(), 1, key.mods | MOD_NOREPEAT, key.key as u32) == 0 {
+                let _ = app.emit("shortcut-error", ());
+            }
+        };
+        register();
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if msg.message == WM_HOTKEY && msg.wParam == 1 {
                 let _ = app.emit("hotkey", ());
+            } else if msg.message == RELOAD {
+                register();
             }
-            TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        HOOK_ACTIVE.store(false, Ordering::Relaxed);
-        if !hook.is_null() {
-            UnhookWindowsHookEx(hook);
-        }
+        UnregisterHotKey(null_mut(), 1);
+        LISTENER.store(0, Ordering::Release);
+        RAW_ACTIVE.store(false, Ordering::Release);
     }
 }
 
-fn capture_process(pid: u32) -> bool {
+fn process_name(pid: u32) -> String {
     use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::*};
-    if pid == 0 { return false; }
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if process.is_null() { return false; }
+        if process.is_null() {
+            return String::new();
+        }
         let mut path = [0u16; 1024];
         let mut len = path.len() as u32;
         let ok = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len);
         CloseHandle(process);
-        if ok == 0 { return false; }
-        let path = String::from_utf16_lossy(&path[..len as usize]);
-        matches!(path.rsplit('\\').next().unwrap_or("").to_ascii_lowercase().as_str(),
-            "screenclippinghost.exe" | "snippingtool.exe" | "screensketch.exe")
+        if ok == 0 {
+            return String::new();
+        }
+        String::from_utf16_lossy(&path[..len as usize])
+            .rsplit('\\')
+            .next()
+            .unwrap_or_default()
+            .to_lowercase()
     }
 }
 
-// Some Windows builds display the snipping surface without activating it.
-unsafe extern "system" fn check_capture_window(
-    hwnd: windows_sys::Win32::Foundation::HWND,
-    result: isize,
-) -> i32 {
-    use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
-    if IsWindowVisible(hwnd) == 0 || GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST == 0 {
-        return 1;
-    }
-    let mut pid = 0;
-    let mut rect = RECT::default();
-    GetWindowThreadProcessId(hwnd, &mut pid);
-    if pid == std::process::id() || GetWindowRect(hwnd, &mut rect) == 0
-        || rect.right - rect.left < 200 || rect.bottom - rect.top < 100 || !capture_process(pid)
-    {
-        return 1;
-    }
-    let mut cloaked = 0u32;
-    DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED as u32, (&mut cloaked as *mut u32).cast(), 4);
-    if cloaked != 0 { return 1; }
-    *(result as *mut bool) = true;
-    0
-}
-
-fn capture_active(pid: u32) -> bool {
-    use std::cell::Cell;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+fn foreground(pid: u32, monitor: &RECT) -> (String, bool) {
+    use windows_sys::Win32::UI::Shell::{
+        SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN,
+    };
     thread_local! {
-        static FOREGROUND: Cell<(u32, bool)> = const { Cell::new((0, false)) };
-        static UNTIL: Cell<Option<Instant>> = const { Cell::new(None) };
-        static TOPMOST: Cell<(Instant, bool)> = Cell::new((Instant::now(), false));
+        static CACHE: std::cell::RefCell<Option<(u32, Instant, String, bool)>> = const { std::cell::RefCell::new(None) };
     }
-    let down = |key: u16| unsafe { GetAsyncKeyState(key as i32) < 0 };
-    if down(VK_SNAPSHOT) || ((down(VK_LWIN) || down(VK_RWIN)) && down(VK_SHIFT) && down(VK_S)) {
-        UNTIL.set(Some(Instant::now() + Duration::from_millis(1200)));
-    }
-    if FOREGROUND.get().0 != pid {
-        FOREGROUND.set((pid, capture_process(pid)));
-    }
-    if FOREGROUND.get().1 || UNTIL.get().is_some_and(|end| end > Instant::now()) {
-        return true;
-    }
-    let (next, active) = TOPMOST.get();
-    if Instant::now() < next { return active; }
-    let mut found = false;
-    unsafe { EnumWindows(Some(check_capture_window), (&mut found as *mut bool) as isize); }
-    TOPMOST.set((Instant::now() + Duration::from_millis(250), found));
-    found
+    CACHE.with(|cache| {
+        let mut cached = cache.borrow_mut();
+        if let Some((id, time, name, game)) = cached.as_ref() {
+            if *id == pid && time.elapsed() < Duration::from_millis(200) {
+                return (name.clone(), *game);
+            }
+        }
+        let name = process_name(pid);
+        let mut clip = RECT::default();
+        let mut state = 0;
+        let game = unsafe {
+            (SHQueryUserNotificationState(&mut state) >= 0 && state == QUNS_RUNNING_D3D_FULL_SCREEN)
+                || (GetClipCursor(&mut clip) != 0
+                    && clip.left >= monitor.left
+                    && clip.right <= monitor.right
+                    && clip.top >= monitor.top
+                    && clip.bottom <= monitor.bottom
+                    && (clip.right - clip.left < GetSystemMetrics(SM_CXVIRTUALSCREEN)
+                        || clip.bottom - clip.top < GetSystemMetrics(SM_CYVIRTUALSCREEN)))
+        };
+        *cached = Some((pid, Instant::now(), name.clone(), game));
+        (name, game)
+    })
 }
 
 pub fn sample_once() -> Option<PointerPayload> {
@@ -172,22 +233,60 @@ pub fn sample_once() -> Option<PointerPayload> {
         let fg = GetForegroundWindow();
         let mut pid = 0;
         let mut rc = RECT::default();
-        let monitor = GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mut info) != 0;
-        let fullscreen = !fg.is_null()
+        let monitor =
+            GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mut info) != 0;
+        let valid_fg = !fg.is_null()
             && fg != GetShellWindow()
             && fg != GetDesktopWindow()
             && GetWindowThreadProcessId(fg, &mut pid) != 0
             && pid != std::process::id()
-            // Auto-hide leaves only a thin taskbar strip. The invisible resize
-            // borders of a maximized window can extend beyond that strip.
-            && !(IsZoomed(fg) != 0
-                && GetWindowLongW(fg, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION)
-            && GetWindowRect(fg, &mut rc) != 0
+            && GetWindowRect(fg, &mut rc) != 0;
+        let fg_style = if valid_fg {
+            GetWindowLongW(fg, GWL_STYLE) as u32
+        } else {
+            0
+        };
+        let zoomed = valid_fg && IsZoomed(fg) != 0;
+        let fullscreen = valid_fg
+            && !(zoomed && fg_style & WS_CAPTION == WS_CAPTION)
             && monitor
             && rc.left <= info.rcMonitor.left
             && rc.top <= info.rcMonitor.top
             && rc.right >= info.rcMonitor.right
             && rc.bottom >= info.rcMonitor.bottom;
+        let (fullscreen_app, game) = if fullscreen {
+            foreground(pid, &info.rcMonitor)
+        } else {
+            Default::default()
+        };
+        let fullscreen = fullscreen
+            && !matches!(
+                fullscreen_app.as_str(),
+                "screenclippinghost.exe" | "snippingtool.exe" | "screensketch.exe"
+            );
+        let ledge = if valid_fg
+            && !fullscreen
+            && !zoomed
+            && IsIconic(fg) == 0
+            && fg_style & (WS_CAPTION | WS_VISIBLE) == (WS_CAPTION | WS_VISIBLE)
+            && rc.right - rc.left >= 120
+            && rc.bottom - rc.top >= 80
+        {
+            // GetWindowRect includes invisible resize borders on Windows 10/11.
+            use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+            let mut frame = RECT::default();
+            if DwmGetWindowAttribute(
+                fg,
+                DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+                (&mut frame as *mut RECT).cast(),
+                std::mem::size_of::<RECT>() as u32,
+            ) >= 0 && frame.right > frame.left && frame.bottom > frame.top {
+                rc = frame;
+            }
+            Some([rc.left as f64, rc.right as f64, rc.top as f64, rc.bottom as f64])
+        } else {
+            None
+        };
         let mut cursor = CURSORINFO {
             cbSize: std::mem::size_of::<CURSORINFO>() as u32,
             ..Default::default()
@@ -201,8 +300,9 @@ pub fn sample_once() -> Option<PointerPayload> {
             origin_y: y as f64,
             width: width as f64,
             height: height as f64,
-            // A secondary display's taskbar can lie inside the virtual desktop.
-            covered: capture_active(pid) || (monitor && pt.y >= info.rcMonitor.bottom - 3),
+            covered: monitor && pt.y >= info.rcMonitor.bottom - 3,
+            fullscreen_app,
+            game,
             buttons,
             wheel: 0.0,
             fullscreen,
@@ -212,17 +312,20 @@ pub fn sample_once() -> Option<PointerPayload> {
                     .iter()
                     .any(|id| cursor.hCursor == LoadCursorW(null_mut(), *id)),
             dpr: 1.0,
+            ledge_id: ledge.map(|_| fg as usize),
+            ledge,
         })
     }
 }
 
 pub fn spawn(app: AppHandle, shared: Arc<BridgeShared>) {
     let handle = app.clone();
-    std::thread::spawn(move || listen(handle));
+    let settings = shared.clone();
+    std::thread::spawn(move || listen(handle, settings));
     shared.native_connected.store(true, Ordering::SeqCst);
     thread::spawn(move || {
         let _ = SAMPLER.set(thread::current());
-        let mut last = None;
+        let mut last: Option<PointerPayload> = None;
         let mut last_change = Instant::now();
         let mut next_check = Instant::now();
         loop {
@@ -231,6 +334,25 @@ pub fn spawn(app: AppHandle, shared: Arc<BridgeShared>) {
                 next_check = Instant::now() + Duration::from_millis(500);
             }
             if let Some(mut p) = sample_once() {
+                let mut edges = std::mem::take(&mut *EDGES.lock().unwrap());
+                if !edges.is_empty() {
+                    let mut mask = last.as_ref().map_or(0, |prev| prev.buttons);
+                    while let Some(ButtonEdge { bit, down, point }) = edges.pop_front() {
+                        if down {
+                            mask |= bit;
+                        } else {
+                            mask &= !bit;
+                        }
+                        let mut edge = p.clone();
+                        edge.buttons = mask;
+                        edge.x = point.x as f64;
+                        edge.y = point.y as f64;
+                        store_and_emit(&app, &shared, edge.clone());
+                        last = Some(edge);
+                    }
+                    p.buttons = mask;
+                    last_change = Instant::now();
+                }
                 let wheel = WHEEL.swap(0, Ordering::Relaxed);
                 if wheel != 0 || last.as_ref() != Some(&p) {
                     last_change = Instant::now();
@@ -240,7 +362,7 @@ pub fn spawn(app: AppHandle, shared: Arc<BridgeShared>) {
                 }
             }
             // Keep polling for foreground/cursor changes even without mouse events.
-            if HOOK_ACTIVE.load(Ordering::Relaxed)
+            if RAW_ACTIVE.load(Ordering::Relaxed)
                 && last_change.elapsed() >= Duration::from_millis(250)
             {
                 thread::park_timeout(Duration::from_millis(100));
@@ -253,16 +375,30 @@ pub fn spawn(app: AppHandle, shared: Arc<BridgeShared>) {
 
 // Windows can move the overlay independently on DPI changes or monitor removal.
 fn check_overlay_bounds(app: &AppHandle) {
-    let Some(window) = app.get_webview_window("overlay") else { return };
+    let Some(window) = app.get_webview_window("overlay") else {
+        return;
+    };
     let Ok(hwnd) = window.hwnd() else { return };
     let mut rect = RECT::default();
     let (x, y, w, h) = virtual_screen();
     unsafe {
         if GetWindowRect(hwnd.0, &mut rect) != 0
-            && (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top) != (x, y, w, h)
+            && (
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+            ) != (x, y, w, h)
         {
-            SetWindowPos(hwnd.0, null_mut(), x, y, w, h,
-                SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS);
+            SetWindowPos(
+                hwnd.0,
+                null_mut(),
+                x,
+                y,
+                w,
+                h,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS,
+            );
         }
     }
 }

@@ -1,4 +1,7 @@
-import { PaopaoTeam } from '../engine/paopao_team.js';
+import { QUICK_MOVES } from './quick_moves.js';
+import { initDesktopControls } from './desktop_controls.js';
+import { initAutostart } from './autostart.js';
+import { PaopaoTeam, depthOrder } from '../engine/paopao_team.js';
 import { createFrameGate } from './frame_gate.js';
 import { PAOPAO_LIST, PAOPAOS, getPaopao } from '../engine/paopao_catalog.js';
 import { DEG2RAD, restPose } from '../engine/paopao_pose.js';
@@ -7,14 +10,19 @@ import { PaopaoRig } from '../engine/paopao_rig.js';
 import { PaopaoController } from '../engine/paopao_controller.js';
 import { PaopaoAudioEngine } from '../engine/audio_engine.js';
 import { ClickMark, MARK_COLOURS } from '../engine/click_mark.js';
+import { AmbientFx, isLateNight } from '../engine/ambient_fx.js';
+import { renderPaopaoCPU } from '../engine/paopao_rig_cpu.js';
+import { encodeGif } from '../engine/gif_encoder.js';
 import { renderPreviewSheetToCanvas } from '../engine/preview_sheet.js';
-import { TEAM_ACTIONS, TEAM_MODES, ACTION_META, createSettingsStore } from './settings_store.js';
+import { encodeShareCode, decodeShareCode, readShareHash, buildShareHash } from './share_code.js';
+import { TEAM_ACTIONS, TEAM_MODES, FOOTPRINT_STYLES, ACTION_META, createSettingsStore } from './settings_store.js';
 
 const store = createSettingsStore();
 const audio = new PaopaoAudioEngine('./assets/audio');
 const stageCtrl = new PaopaoController(320, 220);
 
 const stageTeam = new PaopaoTeam(stageCtrl);
+const stageFx = new AmbientFx();
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
 
@@ -45,23 +53,18 @@ const viewerState = {
   speed: 1,
 };
 
-const QUICK_MOVES = [
-  { id: 'happyHop',    label: '开心蹦跳', u: 0.25 },
-  { id: 'longStretch', label: '拉长豆',   u: 0.45 },
-  { id: 'clickBounce', label: '扑跳拍击', u: 0.45 },
-  { id: 'run',         label: '涡轮冲刺', u: 0.30 },
-  { id: 'shock',       label: '眩晕',     u: 0.25 },
-  { id: 'sleep',       label: '睡觉',     u: 0.50 },
-];
+function stageSound() {
+  return store.now.sound && (!store.isTauri || !store.now.enabled);
+}
 
-stageCtrl.on('state', ({ state, prev }) => {
-  if (store.now.sound) audio.onStateChange(state, prev);
+stageTeam.on('state', ({ state, prev, paopao }) => {
+  if (stageSound()) audio.onStateChange(state, prev, paopao);
 });
-stageCtrl.on('hit', ({ side }) => {
-  if (store.now.sound) audio.playPaw(side);
+stageTeam.on('hit', ({ side, paopao }) => {
+  if (stageSound()) audio.playPaw(side, paopao);
 });
-stageCtrl.on('voice', ({ loud }) => {
-  if (store.now.sound) audio.playVoice(loud);
+stageTeam.on('voice', ({ loud, paopao }) => {
+  if (stageSound()) audio.playVoice(loud, paopao);
 });
 
 function renderOptsFor(paopaoId, cfg = store.now) {
@@ -99,6 +102,7 @@ function openDrawer(id) {
       renderSheetDrawer(store.now.paopao);
     }
   }
+  syncStage();
 }
 
 function initTeam() {
@@ -134,6 +138,7 @@ function initUI() {
   initTeam();
 
   const paopaoGrid = $('#quick-paopaos');
+  const sheetSeg = $('#sheet-paopao-seg');
   for (const id of PAOPAO_LIST) {
     const info = PAOPAOS[id];
     const btn = document.createElement('button');
@@ -141,8 +146,16 @@ function initUI() {
     btn.className = 'paopao-card';
     btn.dataset.paopao = id;
     btn.innerHTML = `<canvas width="112" height="112"></canvas><div class="paopao-meta"><b>${info.name}</b><small>${info.enName}</small></div>`;
+    btn.onpointerenter = () => PaopaoRig.warm(id);
     btn.onclick = () => store.set({ paopao: id });
     paopaoGrid.appendChild(btn);
+
+    const sheetBtn = document.createElement('button');
+    sheetBtn.type = 'button';
+    sheetBtn.dataset.spaopao = id;
+    sheetBtn.textContent = info.name;
+    sheetBtn.onclick = () => renderSheetDrawer(id);
+    sheetSeg.appendChild(sheetBtn);
   }
 
   const movesEl = $('#moves');
@@ -153,8 +166,9 @@ function initUI() {
     btn.dataset.clip = mv.id;
     btn.innerHTML = `<canvas width="160" height="140"></canvas><b>${mv.label}</b>`;
     btn.onclick = () => {
-      stageCtrl.triggerDemo(mv.id, mv.id === 'sleep' ? 5.0 : 2.6);
-      if (store.isTauri) store.emit('demo', { clip: mv.id, duration: 2.6 });
+      const duration = mv.id === 'sleep' ? 5.0 : 2.6;
+      stageTeam.triggerDemo(mv.id, duration);
+      store.emit('demo', { clip: mv.id, duration, fromPanel: true });
     };
     movesEl.appendChild(btn);
   }
@@ -230,17 +244,29 @@ function initUI() {
   $('#btn-prefs').onclick = () => openDrawer('drawer-prefs');
   $('#me').onclick = () => openDrawer('drawer-appear');
   $$('.close-drawer').forEach((b) => (b.onclick = () => openDrawer(null)));
+  $$('[data-official-link]').forEach((a) => {
+    a.onclick = (e) => {
+      if (!store.isTauri) return;
+      e.preventDefault();
+      store.invoke('open_official_repo').catch(() => {});
+    };
+  });
 
   $('#power-toggle').onchange = (e) => store.set({ enabled: e.target.checked });
   $$('#mode-seg button').forEach((b) => {
     b.onclick = () => store.set({ behaviorMode: b.dataset.mode });
   });
-  $$('#dock-row button').forEach((b) => {
+  $$('#dock-row [data-dock]').forEach((b) => {
     b.onclick = () => store.emit('dock', { corner: b.dataset.dock });
   });
 
   $('#opt-lit').onchange = (e) => store.set({ lit: e.target.checked });
   $('#opt-sticker').onchange = (e) => store.set({ stickerBorder: e.target.checked });
+  $('#opt-footprints').onchange = (e) => store.set({ footprints: e.target.checked });
+  $('#opt-climb').onchange = (e) => store.set({ windowClimb: e.target.checked });
+  const fpStyleEl = $('#opt-footprint-style');
+  for (const [id, label] of Object.entries(FOOTPRINT_STYLES)) fpStyleEl.add(new Option(label, id));
+  fpStyleEl.onchange = (e) => store.set({ footprintStyle: e.target.value });
   $('#opt-size').oninput = (e) => store.set({ sizePct: Number(e.target.value) });
   $('#opt-outline').oninput = (e) => store.set({ outlineScale: Number(e.target.value) });
 
@@ -257,6 +283,38 @@ function initUI() {
     store.set({ customColors: { [b]: { coat: null, accent: null, eye: null } } });
   };
 
+  const flashLabel = (btn, text, fallback) => {
+    btn.textContent = text;
+    clearTimeout(btn._flashTimer);
+    btn._flashTimer = setTimeout(() => { btn.textContent = fallback; }, 1400);
+  };
+  $('#btn-copy-share').onclick = async (e) => {
+    const btn = e.currentTarget;
+    const code = encodeShareCode(store.now);
+    const inputEl = $('#share-code-input');
+    inputEl.value = code;
+    if (!store.isTauri && typeof history !== 'undefined') {
+      try { history.replaceState(null, '', buildShareHash(code)); } catch {}
+    }
+    try {
+      await navigator.clipboard?.writeText(code);
+      flashLabel(btn, '已复制', '复制分享码');
+    } catch {
+      inputEl.select?.();
+      flashLabel(btn, '已生成', '复制分享码');
+    }
+  };
+  $('#btn-import-share').onclick = (e) => {
+    const btn = e.currentTarget;
+    const patch = decodeShareCode($('#share-code-input').value);
+    if (!patch) {
+      flashLabel(btn, '无效码', '导入');
+      return;
+    }
+    store.set(patch);
+    flashLabel(btn, '已导入', '导入');
+  };
+
   $$('#prefs-tabs button').forEach((b) => {
     b.onclick = () => {
       $$('#prefs-tabs button').forEach((x) => x.classList.toggle('active', x === b));
@@ -270,7 +328,7 @@ function initUI() {
   $('#opt-textop').oninput = (e) => store.set({ textOpacityPct: Number(e.target.value) });
   $$('#speed-seg button').forEach((b) => (b.onclick = () => store.set({ speedMode: b.dataset.speed })));
   $$('#fps-seg button').forEach((b) => (b.onclick = () => store.set({ fpsCap: Number(b.dataset.fps) })));
-  $('#opt-fullscreen').onchange = (e) => store.set({ hideInFullscreen: e.target.checked });
+  initDesktopControls(store, $);
 
   $$('#mark-seg button').forEach((b) => (b.onclick = () => store.set({ mark: b.dataset.mark })));
   $('#mark-match').onclick = () => {
@@ -305,11 +363,49 @@ function initUI() {
     b.onclick = () => { viewerState.speed = Number(b.dataset.spd); syncViewerControls(); };
   });
 
-  $$('#sheet-paopao-seg button').forEach((b) => {
-    b.onclick = () => {
-      renderSheetDrawer(b.dataset.spaopao);
-    };
-  });
+  $('#btn-export-gif').onclick = (e) => {
+    const btn = e.currentTarget;
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = '导出中…';
+    requestAnimationFrame(() => {
+      try {
+        const cfg = store.now;
+        const clip = CLIPS[viewerState.clip];
+        const yaw = ((viewerState.dir + 4) % 8 - 4) * (Math.PI / 4);
+        const denom = clip.loop ? clip.frames : Math.max(1, clip.frames - 1);
+        const delayMs = Math.max(20, Math.round((clip.duration * 1000) / (clip.frames * viewerState.speed)));
+        const baseOpts = {
+          ...renderOptsFor(cfg.paopao, cfg),
+          state: viewerState.clip,
+          width: 240,
+          height: 240,
+          x: 120,
+          y: 165,
+          groundShadow: true,
+          enableFx: true,
+        };
+        const frames = [];
+        for (let i = 0; i < clip.frames; i++) {
+          const u = i / denom;
+          const pose = clip.pose(u, cfg.paopao);
+          pose.yaw = yaw;
+          frames.push({ rgba: renderPaopaoCPU(pose, baseOpts), delayMs });
+        }
+        const bytes = encodeGif({ width: 240, height: 240, frames, loop: 0 });
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'image/gif' }));
+        const a = document.createElement('a');
+        a.download = `${cfg.paopao}_${viewerState.clip}.gif`;
+        a.href = url;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '导出 GIF';
+      }
+    });
+  };
+
   $('#btn-dl-sheet').onclick = () => {
     const canvas = $('#sheet-canvas');
     const a = document.createElement('a');
@@ -376,41 +472,33 @@ function renderSheetDrawer(paopaoId) {
   });
 }
 
-function* drawThumbnails(cfg) {
+const thumbnailKeys = new WeakMap();
 
-  const meCanvas = $('#me canvas');
-  const meCtx = meCanvas.getContext('2d');
-  meCtx.clearRect(0, 0, meCanvas.width, meCanvas.height);
-  const ap = restPose(); ap.yaw = -24 * DEG2RAD;
-  PaopaoRig.draw(meCtx, ap, { ...renderOptsFor(cfg.paopao, cfg), width: 104, height: 104, x: 52, y: 72, scale: 1.15, groundShadow: false });
+function scheduleThumbnails(cfg) {
+  function update(canvas, id, column, pose, opts) {
+    const appearance = renderOptsFor(id, cfg);
+    const key = JSON.stringify([id, column, appearance]);
+    if (thumbnailKeys.get(canvas) === key) return;
+    thumbnailKeys.set(canvas, key);
+    PaopaoRig.draw(canvas.getContext('2d'), pose(), { thumbnail: true, column, ...appearance, ...opts });
+  }
 
+  update($('#me canvas'), cfg.paopao, 0, () => ({ ...restPose(), yaw: -24 * DEG2RAD }),
+    { width: 104, height: 104, x: 52, y: 72, scale: 1.15, groundShadow: false });
   for (const card of $$('#quick-paopaos .paopao-card')) {
-    yield;
     const id = card.dataset.paopao;
-    const c = card.querySelector('canvas');
-    const ctx = c.getContext('2d');
-    ctx.clearRect(0, 0, c.width, c.height);
-    const p = restPose(); p.yaw = -30 * DEG2RAD;
-    PaopaoRig.draw(ctx, p, { ...renderOptsFor(id, cfg), width: 112, height: 112, x: 56, y: 78, scale: 1.08, groundShadow: true });
+    card.classList.toggle('active', id === cfg.paopao);
+    update(card.querySelector('canvas'), id, 1, () => ({ ...restPose(), yaw: -30 * DEG2RAD }),
+      { width: 112, height: 112, x: 56, y: 78, scale: 1.08, groundShadow: true });
   }
 
   for (const btn of $$('#moves .move-btn')) {
-    yield;
-    const mv = QUICK_MOVES.find((m) => m.id === btn.dataset.clip);
-    const c = btn.querySelector('canvas');
-    const ctx = c.getContext('2d');
-    ctx.clearRect(0, 0, c.width, c.height);
-    const p = CLIPS[mv.id].pose(mv.u, cfg.paopao);
-    p.yaw = -32 * DEG2RAD;
-    PaopaoRig.draw(ctx, p, { ...renderOptsFor(cfg.paopao, cfg), width: 160, height: 140, x: 80, y: 100, scale: 0.96, groundShadow: true, enableFx: true });
+    const index = QUICK_MOVES.findIndex(m => m.id === btn.dataset.clip);
+    const mv = QUICK_MOVES[index];
+    update(btn.querySelector('canvas'), cfg.paopao, index + 2,
+      () => ({ ...CLIPS[mv.id].pose(mv.u, cfg.paopao), yaw: -32 * DEG2RAD }),
+      { width: 160, height: 140, x: 80, y: 100, scale: 0.96, groundShadow: true, enableFx: true });
   }
-}
-
-let pendingThumbnails;
-let thumbnailFrame;
-function paintThumbnail() {
-  thumbnailFrame = null;
-  if (!pendingThumbnails.next().done) thumbnailFrame = requestAnimationFrame(paintThumbnail);
 }
 
 function drawMarkPreviews() {
@@ -426,27 +514,33 @@ function drawMarkPreviews() {
   }
 }
 
+let bridgeRequest = 0;
+let bridgeKey;
 async function refreshBridgeCard() {
+  const request = ++bridgeRequest;
   const stripEl = $('#status-strip');
   const actionsEl = $('#bridge-actions');
-  stripEl.innerHTML = `<span class="badge ok" id="render-backend">${PaopaoRig.backend === 'webgl-3d-sdf' ? 'WebGL 3D SDF' : 'CPU 3D SDF'}</span><span class="badge" id="overlay-fps" hidden></span>`;
-  actionsEl.innerHTML = '';
-
+  const rendererBadge = `<span class="badge ok">${PaopaoRig.backend === 'webgl-3d-sdf' ? 'WebGL 3D SDF' : 'CPU 3D SDF'}</span>`;
   if (!store.isTauri) {
-    stripEl.innerHTML += `<span class="badge">Web</span>`;
+    stripEl.innerHTML = rendererBadge + `<span class="badge">Web</span>`;
     actionsEl.innerHTML = `<a class="action-link" href="./overlay.html">全屏试玩</a>`;
     return;
   }
 
   try {
     const st = await store.invoke('get_bridge_status');
-    stripEl.innerHTML += `<span class="badge ${st?.connected ? 'ok' : 'warn'}">${st?.backend || 'Linux'}: ${st?.connected ? '已连接' : '未连接'}</span>`;
+    if (request !== bridgeRequest) return;
+    const key = JSON.stringify([rendererBadge, st?.connected, st?.backend, st?.message, st?.canInstallGnomeExt, st?.extensionInstalled, st?.extensionOutdated]);
+    if (bridgeKey === key) return;
+    bridgeKey = key;
+    actionsEl.replaceChildren();
+    stripEl.innerHTML = rendererBadge + `<span class="badge ${st?.connected ? 'ok' : 'warn'}">${st?.backend || 'Linux'}: ${st?.connected ? '已连接' : '未连接'}</span>`;
     if (st?.message) actionsEl.textContent = st.message;
     if (st?.canInstallGnomeExt) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'action-link';
-      btn.textContent = st.extensionInstalled ? '重新启用 GNOME 扩展' : '安装 GNOME 扩展';
+      btn.textContent = st.extensionOutdated ? '更新扩展' : st.extensionInstalled ? '重新启用 GNOME 扩展' : '安装 GNOME 扩展';
       btn.onclick = async () => {
         btn.disabled = true;
         btn.textContent = '安装中…';
@@ -464,6 +558,7 @@ async function refreshBridgeCard() {
           return;
         }
         btn.disabled = false;
+        bridgeKey = null;
         refreshBridgeCard();
       };
       actionsEl.appendChild(btn);
@@ -472,6 +567,7 @@ async function refreshBridgeCard() {
 }
 
 function syncUI(cfg) {
+  PaopaoRig.prepareMotion(cfg, stageTeam.ids);
   const info = getPaopao(cfg.paopao);
   document.documentElement.style.setProperty('--accent', info.accentSwatch);
   $('#hero-title').textContent = `${info.name} · ${info.enName}`;
@@ -481,9 +577,15 @@ function syncUI(cfg) {
 
   $$('#mode-seg button').forEach((b) => b.classList.toggle('active', b.dataset.mode === cfg.behaviorMode));
   $('#dock-row').style.display = cfg.behaviorMode === 'stationary' ? 'flex' : 'none';
+  const hasPerch = cfg.behaviorMode === 'perch' || cfg.team.slice(1, cfg.teamCount).some(m => m.mode === 'perch');
+  $('#climb-row').style.display = hasPerch ? 'flex' : 'none';
+  $('#opt-climb').checked = cfg.windowClimb;
 
   $('#opt-lit').checked = cfg.lit;
   $('#opt-sticker').checked = cfg.stickerBorder;
+  $('#opt-footprints').checked = cfg.footprints;
+  $('#footprint-style-row').style.display = cfg.footprints ? 'flex' : 'none';
+  $('#opt-footprint-style').value = cfg.footprintStyle;
   $('#opt-size').value = cfg.sizePct;
   $('#lbl-size').textContent = `${cfg.sizePct}%`;
   $('#opt-outline').value = cfg.outlineScale;
@@ -514,7 +616,7 @@ function syncUI(cfg) {
   $('#lbl-textop').textContent = `${cfg.textOpacityPct}%`;
   $$('#speed-seg button').forEach((b) => b.classList.toggle('active', b.dataset.speed === cfg.speedMode));
   $$('#fps-seg button').forEach((b) => b.classList.toggle('active', Number(b.dataset.fps) === cfg.fpsCap));
-  $('#opt-fullscreen').checked = cfg.hideInFullscreen;
+
 
   $$('#mark-seg button').forEach((b) => b.classList.toggle('active', b.dataset.mark === cfg.mark));
   $('#mark-look-box').style.display = cfg.mark === 'own' ? 'none' : 'flex';
@@ -530,22 +632,34 @@ function syncUI(cfg) {
   $('#opt-sound').checked = cfg.sound;
   $('#opt-vol').value = Math.round(cfg.volume * 100);
   $('#lbl-vol').textContent = `${Math.round(cfg.volume * 100)}%`;
-  $('#lbl-hotkey').textContent = cfg.hotkey || '未设置';
 
+
+  if (!stageSound()) audio.syncLoop('');
   audio.setConfig({ enabled: cfg.sound, volume: cfg.volume, paopao: cfg.paopao });
-  for (const card of $$('#quick-paopaos .paopao-card')) {
-    card.classList.toggle('active', card.dataset.paopao === cfg.paopao);
-  }
-  pendingThumbnails = drawThumbnails(cfg);
-  if (thumbnailFrame == null) thumbnailFrame = requestAnimationFrame(paintThumbnail);
+  scheduleThumbnails(cfg);
   if (activeDrawer === 'drawer-prefs') drawMarkPreviews();
   if (activeDrawer === 'drawer-sheet') renderSheetDrawer(cfg.paopao);
 }
 
 const shouldRender = createFrameGate();
 let lastTs = performance.now();
+let stageFrame = null;
+let lastStageClip = null;
+function syncStage() {
+  if (document.hidden || activeDrawer === 'drawer-sheet') {
+    if (stageFrame !== null) cancelAnimationFrame(stageFrame);
+    stageFrame = null;
+    audio.syncLoop('');
+  } else if (stageFrame === null) {
+    lastTs = performance.now();
+    stageFrame = requestAnimationFrame(stageLoop);
+  }
+}
+
+document.addEventListener('visibilitychange', syncStage);
+
 function stageLoop(ts) {
-  requestAnimationFrame(stageLoop);
+  stageFrame = requestAnimationFrame(stageLoop);
   if (!shouldRender(ts, store.now.fpsCap)) return;
   const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
   lastTs = ts;
@@ -593,8 +707,9 @@ function stageLoop(ts) {
 
     const box = Math.round(Math.min(pw, ph) * 0.72);
     PaopaoRig.draw(stageCtx, pose, {
-      live: true,
       ...renderOptsFor(cfg.paopao, cfg),
+      live: true,
+      state: viewerState.clip,
       width: box,
       height: box,
       dstWidth: box,
@@ -607,9 +722,13 @@ function stageLoop(ts) {
 
     const denom = clip.loop ? clip.frames : Math.max(1, clip.frames - 1);
     const frameIdx = Math.min(clip.frames - 1, Math.round(u * denom));
-    $('#v-scrub').value = String(frameIdx);
-    $('#v-frame').textContent = `${frameIdx + 1} / ${clip.frames}`;
-    stageStateEl.textContent = clip.label;
+    const count = `${frameIdx + 1} / ${clip.frames}`;
+    if ($('#v-frame').textContent !== count) {
+      $('#v-scrub').value = String(frameIdx);
+      $('#v-frame').textContent = count;
+    }
+    lastStageClip = null;
+    if (stageStateEl.textContent !== clip.label) stageStateEl.textContent = clip.label;
     return;
   }
 
@@ -618,21 +737,31 @@ function stageLoop(ts) {
     team: cfg.team, teamCount: cfg.teamCount,
     paopao: cfg.paopao,
     behaviorMode: cfg.behaviorMode,
+    windowClimb: cfg.windowClimb,
     followDistPx: Math.min(cfg.followDistPx, Math.max(36, Math.min(w - 140, h - 145) * 0.5)),
     boxSizePx: box / dpr,
     speedMode: cfg.speedMode,
     offActions: cfg.off,
+    lateNight: isLateNight(),
     bounds: { minX: 70, minY: 90, maxX: Math.max(80, w - 70), maxY: Math.max(100, h - 55) },
   });
   stageInput.leftClicked = stageInput.rightClicked = stageInput.middleClicked = false;
   stageInput.scrollDelta = 0;
 
-  const out = members[0];
-  if (cfg.sound) audio.syncLoop(out.state);
+  stageFx.sampleTeam(members, dt, cfg.footprints, box / dpr, cfg.footprintStyle);
+  stageFx.step(dt);
+  const stageAlpha = cfg.normalOpacityPct / 100;
+  stageFx.drawFootprints(stageCtx, dpr, stageAlpha);
 
-  for (const member of members.reverse()) PaopaoRig.draw(stageCtx, member.pose, {
-    live: true,
+  const out = members[0];
+  if (stageSound()) audio.syncTeamLoops(members);
+
+  for (const member of depthOrder(members)) PaopaoRig.draw(stageCtx, member.pose, {
     ...renderOptsFor(member.paopao, cfg),
+    slot: stageTeam.controllers[member.slot],
+    state: member.state,
+    phase: member.phase,
+    live: true,
     width: box,
     height: box,
     dstWidth: box,
@@ -641,33 +770,45 @@ function stageLoop(ts) {
     y: member.y * dpr,
     groundShadow: true,
     enableFx: true,
-    masterAlpha: cfg.normalOpacityPct / 100,
+    masterAlpha: stageAlpha,
   });
 
   const clipMeta = CLIPS[out.state];
-  stageStateEl.textContent = clipMeta ? clipMeta.label : out.state;
+  const label = clipMeta ? clipMeta.label : out.state === 'social' ? '偶遇' : out.state;
+  if (lastStageClip === out.state) return;
+  lastStageClip = out.state;
+  stageStateEl.textContent = label;
   $$('#moves .move-btn').forEach((b) => b.classList.toggle('on', b.dataset.clip === out.state));
 }
 
+const applyShareHash = () => {
+  const patch = readShareHash(window.location.hash);
+  if (patch) store.set(patch);
+};
+applyShareHash();
+window.addEventListener('hashchange', applyShareHash);
+
 initUI();
+initAutostart(store, $('#autostart-row'), $('#opt-autostart'), $('#autostart-hint'));
 syncViewerControls();
-store.listen('overlay_fps', ({ fps, gpu }) => {
-  const badge = $('#overlay-fps');
-  if (!badge) return;
-  $('#render-backend').textContent = PaopaoRig.backend === 'webgl-3d-sdf' ? 'WebGL 3D SDF' : 'CPU 3D SDF';
-  badge.hidden = !fps;
-  badge.textContent = `桌面 ${gpu ? 'GPU' : 'CPU'} · ${fps} FPS`;
+store.on(syncUI);
+store.listen('demo', p => {
+  if (p?.clip && !p.fromPanel) stageTeam.triggerDemo(p.clip, p.duration);
 });
-// Give WebView2 a paint before the first graphics context is created.
-requestAnimationFrame(() => requestAnimationFrame(() => {
-  store.on(syncUI);
-  syncUI(store.now);
-  store.listen('bridge_status', refreshBridgeCard);
-  refreshBridgeCard();
-  const bp = restPose();
-  bp.yaw = -24 * DEG2RAD;
-  PaopaoRig.draw($('#brand-canvas').getContext('2d'), bp, {
-    paopao: 'dusk', width: 76, height: 76, x: 38, y: 52, scale: 1.12, groundShadow: false,
+store.listen('open_about', () => {
+  if (activeDrawer !== 'drawer-prefs') openDrawer('drawer-prefs');
+  const sysTab = $('#prefs-tabs button[data-tab="3"]');
+  if (sysTab) sysTab.click();
+  $('#prefs-about-box')?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+});
+syncUI(store.now);
+// Let WebKit paint the controls before compiling shaders or generating previews.
+requestAnimationFrame(() => {
+  syncStage();
+  requestAnimationFrame(() => {
+    store.listen('bridge_status', refreshBridgeCard).then(refreshBridgeCard, refreshBridgeCard);
+    const brandCtx = $('#brand-canvas').getContext('2d');
+    const bp = restPose(); bp.yaw = -24 * DEG2RAD;
+    PaopaoRig.draw(brandCtx, bp, { thumbnail: true, column: 0, paopao: 'dusk', width: 104, height: 104, x: 52, y: 72, scale: 1.15, groundShadow: false, outlineScale: 1, stickerBorder: true });
   });
-  requestAnimationFrame(stageLoop);
-}));
+});

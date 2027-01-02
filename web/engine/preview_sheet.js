@@ -30,13 +30,13 @@ export function buildPreviewPanels(paopao = 'dusk') {
 
     { title: '左后 3/4',   ...anglePose(-135) },
     { title: '背面 180°',  ...anglePose(180) },
-    { title: '俯视 Top',   ...anglePose(0, 84) },
+    { title: '俯视 Top',   ...anglePose(0, 84), scale: paopao === 'longnian' ? 0.80 : undefined },
     { title: '右前 3/4',   ...anglePose(42) },
 
     { title: '开心蹦跳',   pose: happy, cameraElevDeg: 20 },
     { title: '拉长豆',     pose: longP, cameraElevDeg: 20 },
     { title: '眩晕',       pose: shock, cameraElevDeg: 20 },
-    { title: paopao === 'dusk' ? '画卷小憩' : paopao === 'shu' ? '抱稻小憩' : paopao === 'si' ? '抱瓜小憩' : paopao === 'ling' ? '醉梦小憩' : '酣睡抱枕', pose: sleep, cameraElevDeg: 20, scale: paopao === 'dusk' ? 0.90 : 1.0 },
+    { title: paopao === 'dusk' ? '画卷小憩' : paopao === 'shu' ? '抱稻小憩' : paopao === 'si' ? '抱瓜小憩' : paopao === 'ling' ? '醉梦小憩' : paopao === 'wang' ? '棋盘小憩' : '酣睡抱枕', pose: sleep, cameraElevDeg: 20, scale: paopao === 'dusk' ? 0.90 : 1.0 },
   ];
 }
 

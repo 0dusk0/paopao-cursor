@@ -1,0 +1,254 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-22.04
+            id: linux-x64
+            target: ''
+            args: ''
+          - platform: windows-latest
+            id: windows-x64
+            target: ''
+            args: ''
+          - platform: macos-latest
+            id: macos-aarch64
+            target: aarch64-apple-darwin
+            args: '--target aarch64-apple-darwin'
+          - platform: macos-latest
+            id: macos-x64
+            target: x86_64-apple-darwin
+            args: '--target x86_64-apple-darwin'
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_type == 'tag' && github.ref || format('refs/tags/{0}', inputs.tag) }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Check release version
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          import assert from 'node:assert/strict';
+          const read = path => readFileSync(path, 'utf8');
+          const version = JSON.parse(read('package.json')).version;
+          assert.equal(process.env.RELEASE_TAG, 'v' + version);
+          assert.equal(JSON.parse(read('src-tauri/tauri.conf.json')).version, version);
+          assert.equal(read('src-tauri/Cargo.toml').match(/^version = "([^"]+)"/m)[1], version);
+          NODE
+
+      - name: Test Windows startup and frontend
+        if: matrix.id == 'windows-x64'
+        shell: bash
+        run: |
+          node --test
+          cargo test --release --locked --manifest-path src-tauri/Cargo.toml --lib windows_startup
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        timeout-minutes: 10
+        run: |
+          source_list="$RUNNER_TEMP/ubuntu.list"
+          cat > "$source_list" <<'SOURCES'
+          deb https://archive.ubuntu.com/ubuntu jammy main restricted universe multiverse
+          deb https://archive.ubuntu.com/ubuntu jammy-updates main restricted universe multiverse
+          deb https://security.ubuntu.com/ubuntu jammy-security main restricted universe multiverse
+          SOURCES
+          chmod 644 "$source_list"
+          apt_opts=(
+            -o "Dir::Etc::sourcelist=$source_list"
+            -o Dir::Etc::sourceparts=-
+            -o Acquire::https::Timeout=20
+            -o Acquire::Retries=2
+            -o Acquire::Languages=none
+          )
+          sudo apt-get "${apt_opts[@]}" -o APT::Update::Error-Mode=any update
+          sudo apt-get "${apt_opts[@]}" install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev dbus xvfb xauth rpm
+
+      - name: Test frontend and desktop bridge
+        if: matrix.id == 'linux-x64'
+        run: |
+          node --test
+          cd src-tauri
+          env -u WAYLAND_DISPLAY xvfb-run -a cargo test --release --locked -- --include-ignored
+
+      - name: Check release tooling configuration
+        id: release_tools_gate
+        shell: bash
+        env:
+          HAS_PAT: ${{ secrets.PRIVATE_TOOLS_PAT != '' }}
+          HAS_SEED: ${{ secrets.WATERMARK_SEED != '' }}
+        run: |
+          if [ "$HAS_PAT" = "true" ] && [ "$HAS_SEED" = "true" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout release tooling
+        if: steps.release_tools_gate.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: 0dusk0/paopao-release-tools
+          token: ${{ secrets.PRIVATE_TOOLS_PAT }}
+          path: .watermark-tools
+          persist-credentials: false
+
+      - name: Setup Python for release tooling
+        if: steps.release_tools_gate.outputs.enabled == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run release asset preparation
+        if: steps.release_tools_gate.outputs.enabled == 'true'
+        shell: bash
+        env:
+          WM_SEED: ${{ secrets.WATERMARK_SEED }}
+          WM_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}-${{ matrix.id }}
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r .watermark-tools/requirements.txt
+          python .watermark-tools/inject_assets.py --target web/assets --seed "$WM_SEED" --tag "$WM_TAG"
+          python .watermark-tools/inject_assets.py --target src-tauri/icons --seed "$WM_SEED" --tag "$WM_TAG"
+          python .watermark-tools/inject_anim_fp.py --target web/assets/audio --seed "$WM_SEED"
+          python .watermark-tools/inject_anim_fp.py --target web/engine --seed "$WM_SEED"
+          python .watermark-tools/patch_rust_mark.py --crate src-tauri --seed "$WM_SEED" --tag "$WM_TAG"
+
+      - name: Clean up release tooling
+        if: always() && steps.release_tools_gate.outputs.enabled == 'true'
+        shell: bash
+        run: rm -rf .watermark-tools
+
+      - name: Build Tauri bundle
+        env:
+          NO_STRIP: 'true'
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: npx -y @tauri-apps/cli@2 build --features custom-protocol ${{ matrix.args }}
+
+      - name: Collect Windows packages
+        if: matrix.id == 'windows-x64'
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          cp src-tauri/target/release/paopao-cursor.exe release-assets/PaopaoCursor-windows-x64.exe
+          for f in src-tauri/target/release/bundle/nsis/*.exe; do
+            if [ -f "$f" ]; then cp "$f" release-assets/PaopaoCursor-windows-x64-setup.exe; fi
+          done
+          for f in src-tauri/target/release/bundle/msi/*.msi; do
+            if [ -f "$f" ]; then cp "$f" release-assets/PaopaoCursor-windows-x64.msi; fi
+          done
+          test -s release-assets/PaopaoCursor-windows-x64.exe
+          ls -lh release-assets
+
+      - name: Collect Linux packages
+        timeout-minutes: 15
+        if: matrix.id == 'linux-x64'
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          for f in src-tauri/target/release/bundle/deb/*.deb; do
+            if [ -f "$f" ]; then cp "$f" release-assets/PaopaoCursor-linux-x64.deb; fi
+          done
+          for f in src-tauri/target/release/bundle/appimage/*.AppImage; do
+            if [ -f "$f" ]; then cp "$f" release-assets/PaopaoCursor-linux-x64.AppImage; fi
+          done
+          for f in src-tauri/target/release/bundle/rpm/*.rpm; do
+            if [ -f "$f" ]; then cp "$f" release-assets/PaopaoCursor-linux-x64.rpm; fi
+          done
+          docker run --rm -v "$PWD:/work" -w /work archlinux:base-devel bash -ec '
+            pacman -Syu --noconfirm --needed nodejs
+            useradd -m -u "$(stat -c %u /work)" builder
+            runuser -u builder -- node scripts/package-linux.mjs --arch
+          '
+          cp dist/*.pkg.tar.zst dist/*-portable.tar.gz release-assets/
+          ls -lh release-assets
+
+      - name: Collect macOS packages
+        if: startsWith(matrix.id, 'macos-')
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          for f in src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg; do
+            if [ -f "$f" ]; then cp "$f" "release-assets/PaopaoCursor-${{ matrix.id }}.dmg"; fi
+          done
+          if [ -z "$(ls -A release-assets)" ]; then
+            for app in src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app; do
+              if [ -d "$app" ]; then
+                tar -czf "release-assets/PaopaoCursor-${{ matrix.id }}.app.tar.gz" -C "$(dirname "$app")" "$(basename "$app")"
+              fi
+            done
+          fi
+          ls -lh release-assets
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets-${{ matrix.id }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    concurrency:
+      group: paopao-release-notes
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_type == 'tag' && github.ref || format('refs/tags/{0}', inputs.tag) }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: all-assets
+      - name: Validate release and prepare assets
+        run: |
+          node --test scripts/release-notes.test.mjs
+          [[ "$RELEASE_TAG" == "v$(git show "$RELEASE_TAG:package.json" | node -p 'JSON.parse(require("fs").readFileSync(0)).version')" ]]
+          test -s all-assets/PaopaoCursor-windows-x64.exe
+          test -s all-assets/PaopaoCursor-linux-x64-portable.tar.gz
+          test -s all-assets/PaopaoCursor-linux-x64.deb
+          zip -j "all-assets/PaopaoCursor-${RELEASE_TAG#v}-gifs.zip" docs/grid_*.gif
+          (cd all-assets && sha256sum * > SHA256SUMS.txt)
+      - name: Publish and refresh platform links
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/publish-release.mjs

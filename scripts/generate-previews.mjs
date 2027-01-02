@@ -1,3 +1,6 @@
+import { QUICK_MOVES } from '../web/app/quick_moves.js';
+import { CLIPS } from '../web/engine/paopao_clips.js';
+import { PAOPAO_LIST } from '../web/engine/paopao_catalog.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -65,9 +68,31 @@ function writePNG(filePath, width, height, rgba) {
 
 const args = process.argv.slice(2);
 const onlyIcons = args.includes('--icons-only');
-const requestedPaopaos = args.filter((a) => ['dusk', 'shu', 'nian', 'si', 'ling'].includes(a));
-const paopaos = requestedPaopaos.length ? requestedPaopaos : ['dusk', 'shu', 'nian', 'si', 'ling'];
+const requestedPaopaos = args.filter((a) => PAOPAO_LIST.includes(a));
+const paopaos = requestedPaopaos.length ? requestedPaopaos : PAOPAO_LIST;
 const cellSize = Number(process.env.CELL_SIZE || 240);
+
+if (args.includes('--thumbnails-only')) {
+  const width = 160 * (2 + QUICK_MOVES.length);
+  const height = 140 * PAOPAO_LIST.length;
+  const atlas = Buffer.alloc(width * height * 4);
+  for (const [row, paopao] of PAOPAO_LIST.entries()) {
+    function draw(col, pose, w, h, yaw, scale, x, y, groundShadow) {
+      pose.yaw = yaw * DEG2RAD;
+      const rgba = PaopaoRig.renderToRGBA(pose, { paopao, width: w, height: h, scale, groundShadow,
+        subpixelX: x - Math.floor(x), subpixelY: y - Math.floor(y) });
+      for (let k = 0; k < h; k++) {
+        atlas.set(rgba.subarray(k * w * 4, (k + 1) * w * 4), ((row * 140 + k) * width + col * 160) * 4);
+      }
+    }
+    draw(0, restPose(), 104, 104, -24, 1.15, 0, 72 - 104 * 0.69, false);
+    draw(1, restPose(), 112, 112, -30, 1.08, 0, 78 - 112 * 0.69, true);
+    QUICK_MOVES.forEach((mv, i) => draw(i + 2, CLIPS[mv.id].pose(mv.u, paopao),
+      160, 140, -32, 0.96, 0, 100 - 140 * 0.69, true));
+  }
+  writePNG(path.join(ROOT, 'web/assets/thumbnails.png'), width, height, atlas);
+  process.exit(0);
+}
 
 if (!onlyIcons) {
   for (const paopao of paopaos) {

@@ -13,12 +13,6 @@ use std::{
 };
 use tauri::{AppHandle, Emitter};
 
-pub fn enabled() -> bool {
-    env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
-        && env::var_os("WAYLAND_DISPLAY").is_some()
-        && env::var_os("GDK_BACKEND").as_deref() != Some("x11".as_ref())
-}
-
 type Window = *mut gtk::ffi::GtkWindow;
 type SetMonitor = unsafe extern "C" fn(Window, *mut gdk::ffi::GdkMonitor);
 
@@ -77,6 +71,17 @@ struct Workspace {
     hasfullscreen: bool,
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ActiveWindow {
+    at: [f64; 2],
+    size: [f64; 2],
+    fullscreen: u8,
+    mapped: bool,
+    hidden: bool,
+    pid: u32,
+}
+
 fn query<T: serde::de::DeserializeOwned>(path: &Path, request: &[u8]) -> io::Result<T> {
     let mut socket = UnixStream::connect(path)?;
     let timeout = Some(Duration::from_millis(150));
@@ -90,7 +95,7 @@ fn query<T: serde::de::DeserializeOwned>(path: &Path, request: &[u8]) -> io::Res
 
 #[derive(Debug, PartialEq)]
 enum Event {
-    Position(Option<(Cursor, bool)>),
+    Position(Option<(Cursor, bool, Option<[f64; 4]>)>),
     Buttons(u32),
     Wheel(f64),
     Toggle,
@@ -143,31 +148,51 @@ fn listen(path: PathBuf, tx: Sender) {
 fn sample(path: PathBuf, tx: Sender) {
     let mut last = None;
     let mut fullscreen = false;
+    let mut ledge: Option<[f64; 4]> = None;
     let mut next_check = Instant::now();
     let mut last_move = Instant::now();
     while !tx.is_closed() {
+        let start = Instant::now();
         let cursor = query::<Cursor>(&path, b"j/cursorpos").ok();
-        if cursor.is_some() && Instant::now() >= next_check {
+        let refresh = cursor.is_some() && matches!(last, Some(Some(_))) && start >= next_check;
+        if refresh {
             fullscreen =
                 query::<Workspace>(&path, b"j/activeworkspace").is_ok_and(|ws| ws.hasfullscreen);
+            ledge = if fullscreen {
+                None
+            } else {
+                query::<ActiveWindow>(&path, b"j/activewindow")
+                    .ok()
+                    .filter(|w| {
+                        w.mapped
+                            && !w.hidden
+                            && w.fullscreen == 0
+                            && w.pid != std::process::id()
+                            && w.size[0] >= 120.0
+                            && w.size[1] >= 80.0
+                    })
+                    .map(|w| [w.at[0], w.at[0] + w.size[0], w.at[1], w.at[1] + w.size[1]])
+            };
             next_check = Instant::now() + Duration::from_millis(250);
         }
-        let current = cursor.map(|p| (p, fullscreen));
+        let current = cursor.map(|p| (p, fullscreen, ledge));
         if Some(current) != last {
+            last_move = Instant::now();
+        }
+        if Some(current) != last || refresh {
             if tx.blocking_send(Event::Position(current)).is_err() {
                 break;
             }
             last = Some(current);
-            last_move = Instant::now();
         }
         let delay = if cursor.is_none() {
             500
         } else if last_move.elapsed().as_secs() >= 1 {
             40
         } else {
-            16
+            8
         };
-        std::thread::sleep(Duration::from_millis(delay));
+        std::thread::sleep(Duration::from_millis(delay).saturating_sub(start.elapsed()));
     }
 }
 
@@ -214,18 +239,16 @@ pub fn attach(
             if shared.native_connected.swap(connected, Ordering::Relaxed) != connected {
                 let _ = app.emit("bridge_status", connected);
             }
-            let Some((pos, fullscreen)) = event else {
+            let Some((pos, fullscreen, ledge)) = event else {
                 win.hide();
                 continue;
             };
-            // Both GDK monitor geometry and cursorpos use logical coordinates.
-            let Some(mon) = display.monitor_at_point(pos.x.floor() as i32, pos.y.floor() as i32)
-            else {
+            let [x, y] = shared.dock.lock().unwrap().unwrap_or([pos.x, pos.y]);
+            let Some(mon) = display.monitor_at_point(x.floor() as i32, y.floor() as i32) else {
                 continue;
             };
             let rect = mon.geometry();
             if output.as_ref() != Some(&mon) {
-                // SAFETY: both objects are alive on the GTK main thread.
                 unsafe { set_monitor(win.as_ptr().cast(), mon.as_ptr()) };
                 output = Some(mon);
             }
@@ -249,6 +272,7 @@ pub fn attach(
                     fullscreen,
                     busy: false,
                     dpr: 1.0,
+                    ledge,
                 },
             );
         }

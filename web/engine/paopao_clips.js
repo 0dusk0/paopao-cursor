@@ -1,3 +1,4 @@
+import { getPaopao } from './paopao_catalog.js';
 import { FaceExpr, PI, TAU, clamp, lerp, smoothstep, restPose } from './paopao_pose.js';
 
 export function walkFreq(speed01) {
@@ -6,9 +7,9 @@ export function walkFreq(speed01) {
 
 export function evalIdle(t, eyeOpen = 1, paopao = 'dusk') {
   const p = restPose();
-  if (paopao === 'nian') {
+  if (paopao === 'nian' || paopao === 'longnian') {
     const breath = Math.sin(t * 2.5);
-    p.pitch = 0.055 + 0.020 * Math.sin(t * 1.4);
+    p.pitch = paopao === 'longnian' ? (0.025 + 0.010 * Math.sin(t * 1.4)) : (0.055 + 0.020 * Math.sin(t * 1.4));
     p.roll = 0.028 * Math.sin(t * 1.9);
     p.squashY = 1.0 + 0.036 * breath;
     p.stretchXZ = 1.0 - 0.020 * breath;
@@ -65,6 +66,19 @@ export function evalIdle(t, eyeOpen = 1, paopao = 'dusk') {
     p.charmSwingX = 0.09 * Math.sin(t * 1.75 - 0.65);
     p.charmSwingZ = 0.07 * Math.sin(t * 2.0 - 0.75);
     p.charmTwist = 0.08 * Math.sin(t * 1.4);
+  } else if (paopao === 'wang') {
+    const breath = Math.sin(t * 1.85);
+    p.pitch = -0.015 + 0.014 * Math.sin(t * 1.05);
+    p.roll = 0.022 * Math.sin(t * 0.92);
+    p.squashY = 1.0 + 0.028 * breath;
+    p.stretchXZ = 1.0 - 0.016 * breath;
+    p.tailWag = 0.15 * Math.sin(t * 1.4);
+    p.tailLift = 0.07 + 0.04 * Math.sin(t * 1.85 - 0.45);
+    p.hornWiggle = 0.020 * Math.sin(t * 1.15);
+    p.charmSwingX = 0.060 * Math.sin(t * 0.92 - 0.72);
+    p.charmSwingZ = 0.045 * Math.sin(t * 1.45 - 0.65);
+    p.charmTwist = 0.065 * Math.sin(t * 1.08);
+    p.beadJiggle = 0.004 * Math.max(0, Math.sin(t * 1.85 - 0.55));
   } else {
     const breath = Math.sin(t * 2.2);
     p.squashY = 1.0 + 0.032 * breath;
@@ -88,30 +102,33 @@ export function evalWalkPhase(phase, t, speed01 = 0.65, amp = 1.0, paopao = 'dus
   const a = clamp(amp, 0, 1);
   const s = Math.sin(phase);
   const c = Math.cos(phase);
-  const nian = paopao === 'nian';
+  const nian = paopao === 'nian' || paopao === 'longnian';
+  const isLong = paopao === 'longnian';
   const si = paopao === 'si';
   const dusk = paopao === 'dusk';
   const ling = paopao === 'ling';
+  const wang = paopao === 'wang';
 
   const rise = s * s;
   p.walkGrounding = 1;
+  if (isLong) p.swayYaw = 0.045 * Math.sin(phase - 0.42) * a;
   if (ling) p.swayYaw = 0.065 * Math.sin(phase - 0.34) * a;
   if (si) p.swayYaw = 0.14 * Math.sin(phase - 0.48) * a;
-  p.roll = (si ? 0.105 : ling ? 0.068 : nian ? 0.062 : dusk ? 0.048 : 0.052) * s * a;
+  p.roll = (si ? 0.105 : ling ? 0.068 : nian ? 0.062 : (dusk || wang) ? 0.046 : 0.052) * s * a;
   p.bounceY = (si ? 0.035 : nian ? 0.030 : 0.024) * lerp(0.65, 1, speed01) * rise * a;
-  p.pitch = -(si ? 0.044 : nian ? 0.040 : 0.030) * (1 - 0.45 * rise) * a;
+  p.pitch = -(si ? 0.044 : isLong ? 0.022 : nian ? 0.040 : 0.030) * (1 - 0.45 * rise) * a;
   p.squashY = 1.0 + (si ? 0.092 : nian ? 0.072 : 0.058) * (rise - 0.5) * a;
   p.stretchXZ = 1.0 - 0.5 * (p.squashY - 1);
 
-  const stepZ = (si ? 0.075 : nian ? 0.079 : 0.074) * lerp(0.78, 1, speed01) * a;
+  const stepZ = (si ? 0.075 : isLong ? 0.116 : nian ? 0.079 : 0.074) * lerp(0.78, 1, speed01) * a;
   const lift = (si ? 0.080 : nian ? 0.072 : 0.065) * rise * a;
   p.footFL = [0, s > 0 ? lift : 0, -c * stepZ];
   p.footBR = [0, s > 0 ? lift : 0, -c * stepZ];
   p.footFR = [0, s < 0 ? lift : 0,  c * stepZ];
   p.footBL = [0, s < 0 ? lift : 0,  c * stepZ];
 
-  p.tailWag = (si ? -0.50 : nian ? -0.42 : ling ? -0.38 : dusk ? -0.34 : -0.32) * Math.sin(phase - 0.65) * lerp(0.35, 1.0, a);
-  p.tailLift = ((si ? 0.21 : nian ? 0.16 : ling ? 0.13 : dusk ? 0.11 : 0.08) + (si ? 0.11 : nian ? 0.09 : 0.06) * Math.abs(s)) * a;
+  p.tailWag = (si ? -0.50 : isLong ? -0.56 : nian ? -0.42 : ling ? -0.38 : (dusk || wang) ? -0.34 : -0.32) * Math.sin(phase - (isLong ? 1.05 : 0.65)) * lerp(0.35, 1.0, a);
+  p.tailLift = ((si ? 0.21 : nian ? 0.16 : ling ? 0.13 : (dusk || wang) ? 0.11 : 0.08) + (si ? 0.11 : nian ? 0.09 : 0.06) * Math.abs(s)) * a;
   p.hornWiggle = (si ? 0.074 : nian ? 0.055 : 0.045) * s * a;
 
   const lag = phase - (ling ? 1.36 : 0.85);
@@ -138,13 +155,15 @@ function hopArc(phase) {
 
 export function evalRun(t, paopao = 'dusk', phaseOverride = null) {
   const p = restPose();
-  const nian = paopao === 'nian';
+  const nian = paopao === 'nian' || paopao === 'longnian';
+  const isLong = paopao === 'longnian';
   const si = paopao === 'si';
   const dusk = paopao === 'dusk';
-  const ph = phaseOverride != null ? phaseOverride : t * (si ? 17.4 : nian ? 16.0 : dusk ? 15.0 : 14.5);
+  const wang = paopao === 'wang';
+  const ph = phaseOverride != null ? phaseOverride : t * getPaopao(paopao).motion.previewRun;
   const hop = hopArc(ph * 0.5);
-  p.bounceY = (si ? 0.16 : nian ? 0.15 : dusk ? 0.14 : 0.12) + (si ? 0.19 : nian ? 0.17 : 0.14) * hop;
-  p.pitch = (si ? -0.16 : nian ? -0.15 : -0.12) + (si ? 0.16 : nian ? 0.14 : 0.11) * Math.sin(ph * 0.5);
+  p.bounceY = (si ? 0.16 : nian ? 0.15 : (dusk || wang) ? 0.14 : 0.12) + (si ? 0.19 : nian ? 0.17 : 0.14) * hop;
+  p.pitch = (si ? -0.16 : isLong ? -0.08 : nian ? -0.15 : -0.12) + (si ? 0.16 : isLong ? 0.08 : nian ? 0.14 : 0.11) * Math.sin(ph * 0.5);
   p.roll = (si ? 0.148 : nian ? 0.12 : 0.09) * Math.sin(ph * 0.5);
   p.squashY = (si ? 0.91 : 0.93) + (si ? 0.13 : nian ? 0.10 : 0.08) * hop;
   p.stretchXZ = (si ? 1.10 : 1.08) - (si ? 0.055 : 0.04) * hop;
@@ -157,6 +176,13 @@ export function evalRun(t, paopao = 'dusk', phaseOverride = null) {
 
   p.tailWag = (si ? 0.44 : nian ? 0.34 : 0.28) * Math.sin(ph * 0.5 - 0.5);
   p.tailLift = (si ? 0.14 : nian ? 0.04 : dusk ? 0.02 : -0.06) + (si ? 0.12 : 0.09) * hop;
+  if (isLong) {
+    const stride = ph * 0.5;
+    p.roll = 0.073 * Math.sin(stride);
+    p.stretchXZ = 1.065 - 0.065 * hop;
+    p.tailWag = 0.48 * Math.sin(stride - 1.1);
+    p.tailLift = 0.14 + 0.13 * Math.sin(stride - 0.7);
+  }
 
   p.charmSwingX = (si ? 0.32 : 0.26) + 0.15 * Math.sin(ph * 0.5 - 0.9);
   p.charmSwingZ = (si ? 0.68 : 0.62) + 0.16 * Math.sin(ph - 0.7);
@@ -171,7 +197,7 @@ export function evalRun(t, paopao = 'dusk', phaseOverride = null) {
     p.charmSwingZ = 0.46 + 0.12 * Math.sin(ph - 1.15);
     p.charmTwist = 0.18 * Math.sin(stride - 1.60);
   }
-  p.expr = dusk ? FaceExpr.Default : FaceExpr.Happy;
+  p.expr = (dusk || wang) ? FaceExpr.Default : FaceExpr.Happy;
   if (si) p.blush = 0.65;
   p.eyeOpen = 1.0;
   p.fxTrail = 1.0;
@@ -226,22 +252,23 @@ export function evalBrakeSettle(u, strength, t) {
   return p;
 }
 
-export function evalDrowsy(u, t) {
+export function evalDrowsy(u, t, gentle = false) {
   const p = restPose();
-  const breath = Math.sin(t * 1.8);
+  const breath = Math.sin(t * (gentle ? 1.45 : 1.8));
   const nod1 = Math.sin(smoothstep(0.10, 0.50, u) * PI);
   const nod2 = Math.sin(smoothstep(0.55, 0.95, u) * PI);
-  const droop = nod1 * 0.11 + nod2 * 0.15;
+  const k = gentle ? 0.72 : 1.0;
+  const droop = (nod1 * 0.11 + nod2 * 0.15) * k;
   p.pitch = -droop;
-  p.roll = 0.045 * Math.sin(u * TAU);
-  p.squashY = lerp(1.0, 0.94, u) - droop * 0.35 + 0.025 * breath;
+  p.roll = (gentle ? 0.032 : 0.045) * Math.sin(u * TAU);
+  p.squashY = lerp(1.0, 0.94, u) - droop * 0.35 + (gentle ? 0.020 : 0.025) * breath;
   p.stretchXZ = lerp(1.0, 1.04, u) + droop * 0.20;
-  p.tailWag = lerp(0.12, 0.04, u) * Math.sin(t * 1.3);
+  p.tailWag = lerp(0.12, 0.04, u) * Math.sin(t * (gentle ? 1.05 : 1.3));
   p.tailLift = lerp(0.02, -0.05, u);
-  p.charmSwingX = 0.05 * Math.sin(u * TAU - 0.6);
+  p.charmSwingX = (gentle ? 0.036 : 0.05) * Math.sin(u * TAU - 0.6);
   p.charmSwingZ = -droop * 0.65;
   p.expr = FaceExpr.Default;
-  p.eyeOpen = clamp(lerp(0.72, 0.12, u) - nod1 * 0.35 - nod2 * 0.35, 0.05, 0.85);
+  p.eyeOpen = clamp(lerp(0.72, 0.12, u) - nod1 * 0.35 * k - nod2 * 0.35 * k, 0.05, 0.85);
   p.fxPhase = t;
   return p;
 }
@@ -272,15 +299,16 @@ export function evalLieDown(u, t) {
 
 export function evalSleep(t, paopao = 'dusk') {
   const p = restPose();
-  const nian = paopao === 'nian';
+  const nian = paopao === 'nian' || paopao === 'longnian';
   const dusk = paopao === 'dusk';
   const si = paopao === 'si';
   const ling = paopao === 'ling';
-  const breath = Math.sin(t * (nian ? 1.35 : dusk ? 1.30 : ling ? 1.25 : 1.45));
+  const wang = paopao === 'wang';
+  const breath = Math.sin(t * (nian ? 1.35 : (dusk || wang) ? 1.30 : ling ? 1.25 : 1.45));
   p.squashY = 0.87 + 0.038 * breath;
   p.stretchXZ = 1.08 - 0.022 * breath;
-  p.pitch = -0.04;
-  p.roll = (nian || dusk || si || ling ? -0.082 : -0.070) + 0.015 * breath;
+  p.pitch = paopao === 'longnian' ? -0.02 : -0.04;
+  p.roll = (nian || dusk || si || ling || wang ? -0.082 : -0.070) + 0.015 * breath;
   p.footFL = [-0.03, 0.025, -0.025];
   p.footFR = [ 0.03, 0.025, -0.025];
   p.footBL = [-0.02, 0.025,  0.025];
@@ -299,11 +327,11 @@ export function evalSleep(t, paopao = 'dusk') {
 
 export function evalWakeUp(u, t, paopao = 'dusk') {
   const p = restPose();
-  if (paopao === 'nian' || paopao === 'si') {
+  if (paopao === 'nian' || paopao === 'longnian' || paopao === 'si') {
     const crouch = Math.sin(smoothstep(0.0, 0.25, u) * PI);
     const hop = Math.sin(smoothstep(0.20, 0.85, u) * PI);
     p.bounceY = (paopao === 'si' ? 0.20 : 0.24) * hop;
-    p.pitch = -0.10 * crouch + 0.20 * hop;
+    p.pitch = (paopao === 'longnian' ? 0.55 : 1.0) * (-0.10 * crouch + 0.20 * hop);
     p.roll = 0.08 * Math.sin(u * TAU) * hop;
     p.squashY = lerp(0.87, 1.0, smoothstep(0.0, 0.3, u)) - 0.10 * crouch + 0.13 * hop;
     p.stretchXZ = lerp(1.08, 1.0, smoothstep(0.0, 0.3, u)) + 0.08 * crouch - 0.06 * hop;
@@ -347,15 +375,17 @@ export function evalWakeUp(u, t, paopao = 'dusk') {
 
 export function evalHappyHop(t, paopao = 'dusk', phaseOverride = null) {
   const p = restPose();
-  const nian = paopao === 'nian';
+  const nian = paopao === 'nian' || paopao === 'longnian';
+  const isLong = paopao === 'longnian';
   const si = paopao === 'si';
   const dusk = paopao === 'dusk';
-  const ph = phaseOverride ?? t * (si ? 8.6 : nian ? 7.8 : dusk ? 6.4 : 6.8);
+  const wang = paopao === 'wang';
+  const ph = phaseOverride ?? t * getPaopao(paopao).motion.hop;
   const arc = hopArc(ph);
-  p.bounceY = (si ? 0.085 : nian ? 0.07 : 0.05) + (si ? 0.29 : nian ? 0.26 : dusk ? 0.19 : 0.22) * arc;
-  p.pitch = (si ? 0.30 : nian ? 0.30 : dusk ? 0.20 : 0.26) + (si ? 0.13 : 0.10) * arc;
+  p.bounceY = (si ? 0.085 : nian ? 0.07 : 0.05) + (si ? 0.29 : nian ? 0.26 : (dusk || wang) ? 0.19 : 0.22) * arc;
+  p.pitch = (si ? 0.30 : isLong ? 0.14 : nian ? 0.30 : (dusk || wang) ? 0.20 : 0.26) + (si ? 0.13 : isLong ? 0.06 : 0.10) * arc;
   if (si) p.swayYaw = 0.40 * Math.sin(ph * 0.5 - 0.48);
-  p.roll = (si ? 0.225 : nian ? 0.12 : dusk ? 0.09 : 0.07) * Math.sin(ph * 0.5);
+  p.roll = (si ? 0.225 : nian ? 0.12 : (dusk || wang) ? 0.09 : 0.07) * Math.sin(ph * 0.5);
   p.squashY = lerp(si ? 0.83 : nian ? 0.86 : 0.88, si ? 1.15 : nian ? 1.12 : 1.09, arc);
   p.stretchXZ = lerp(si ? 1.11 : nian ? 1.08 : 1.07, si ? 0.92 : nian ? 0.94 : 0.95, arc);
   const kick = Math.sin(ph * 2.0);
@@ -383,12 +413,13 @@ export function evalHappyHop(t, paopao = 'dusk', phaseOverride = null) {
 
 export function evalClickBounce(u, t, paopao = 'dusk') {
   const p = restPose();
-  const nian = paopao === 'nian';
+  const nian = paopao === 'nian' || paopao === 'longnian';
+  const isLong = paopao === 'longnian';
   const si = paopao === 'si';
   const peak = Math.sin(clamp(u, 0, 1) * PI);
   const squish = Math.sin(clamp(u, 0, 1) * TAU);
   p.bounceY = (nian || si ? 0.28 : 0.24) * peak;
-  p.pitch = (nian ? -0.22 : -0.18) * peak + (nian ? 0.15 : 0.14) * Math.max(0, squish);
+  p.pitch = (isLong ? -0.12 : nian ? -0.22 : -0.18) * peak + (isLong ? 0.08 : nian ? 0.15 : 0.14) * Math.max(0, squish);
   p.roll = nian ? 0.11 * peak : si ? 0.09 * peak : (paopao === 'dusk' ? -0.07 * peak : 0);
   p.squashY = 1.0 + (nian ? 0.19 : 0.16) * peak - 0.14 * Math.max(0, -squish);
   p.stretchXZ = 1.0 - 0.08 * peak + 0.10 * Math.max(0, -squish);
@@ -442,8 +473,9 @@ export function evalScrollRoll(u, dir, t, paopao = 'dusk') {
   const env = s * s;
   const w = Math.sin(clamp(u, 0, 1) * TAU);
   const si = paopao === 'si';
+  const isLong = paopao === 'longnian';
   p.bounceY = (si ? 0.17 : 0.14) * s;
-  p.pitch = dir * (si ? 0.38 : 0.34) * w * s;
+  p.pitch = dir * (si ? 0.38 : isLong ? 0.20 : 0.34) * w * s;
   p.roll = (si ? 0.08 : 0.05) * Math.sin(clamp(u, 0, 1) * TAU * 0.5) * dir;
   p.squashY = 1.0 - 0.12 * env;
   p.stretchXZ = 1.0 + 0.09 * env;
@@ -467,8 +499,9 @@ export function evalScrollRollContinuous(phase, amp, dirSmooth, t, paopao = 'dus
   const c = Math.cos(phase);
   const hop = 0.5 - 0.5 * Math.cos(phase * 2.0);
   const si = paopao === 'si';
+  const isLong = paopao === 'longnian';
   p.bounceY = (si ? 0.16 : 0.13) * hop * a;
-  p.pitch = (si ? 0.36 : 0.32) * w * a;
+  p.pitch = (si ? 0.36 : isLong ? 0.19 : 0.32) * w * a;
   p.roll = (si ? 0.08 : 0.05) * c * a * dirSmooth;
   p.squashY = 1.0 - 0.11 * (1.0 - hop) * a + 0.06 * hop * a;
   p.stretchXZ = 1.0 + 0.08 * (1.0 - hop) * a - 0.03 * hop * a;
@@ -491,10 +524,11 @@ export function evalScrollRollContinuous(phase, amp, dirSmooth, t, paopao = 'dus
 
 export function evalLongStretch(u, t, paopao = 'dusk') {
   const p = restPose();
-  const nian = paopao === 'nian';
+  const nian = paopao === 'nian' || paopao === 'longnian';
   const dusk = paopao === 'dusk';
   const si = paopao === 'si';
   const ling = paopao === 'ling';
+  const wang = paopao === 'wang';
   const antic = Math.sin(smoothstep(0.0, 0.12, u) * PI);
   const rise = smoothstep(0.08, 0.28, u);
   const fall = 1.0 - smoothstep(0.74, 0.94, u);
@@ -503,9 +537,9 @@ export function evalLongStretch(u, t, paopao = 'dusk') {
   const sway = Math.sin(t * (si ? 6.0 : 4.5)) * (si ? 0.105 : nian ? 0.075 : 0.06) * amt;
   p.stretchAmt = amt;
   p.roll = sway;
-  if (nian || dusk || si || ling) {
+  if (nian || dusk || si || ling || wang) {
     p.pitch = (si ? -0.06 : -0.085) * amt;
-    p.eyeOpen = lerp(1.0, dusk ? 0.90 : 0.96, amt);
+    p.eyeOpen = lerp(1.0, (dusk || wang) ? 0.90 : 0.96, amt);
     p.tailLift = (si ? 0.22 : 0.14) * amt;
   }
   p.squashY = 1.0 - 0.12 * antic - 0.09 * land + (si ? 0.06 : 0.04) * Math.sin(t * (si ? 7.5 : 6.0)) * amt;
@@ -517,7 +551,7 @@ export function evalLongStretch(u, t, paopao = 'dusk') {
   p.beadJiggle = 0.025 * land;
   if (si) p.blush = 0.35;
   p.expr = FaceExpr.Default;
-  if (!nian && !dusk && !si && !ling) p.eyeOpen = 1.0;
+  if (!nian && !dusk && !si && !ling && !wang) p.eyeOpen = 1.0;
   p.fxSpark = smoothstep(0.14, 0.28, u) * (1.0 - smoothstep(0.28, 0.50, u));
   p.fxPhase = t;
   return p;
@@ -525,7 +559,8 @@ export function evalLongStretch(u, t, paopao = 'dusk') {
 
 export function evalShock(u, t, paopao = 'dusk') {
   const p = restPose();
-  const nian = paopao === 'nian';
+  const nian = paopao === 'nian' || paopao === 'longnian';
+  const isLong = paopao === 'longnian';
   const si = paopao === 'si';
   const decay = 1.0 - smoothstep(0.76, 1.0, u);
   const swayPh = t * (si || nian ? 8.8 : 7.6);
@@ -536,7 +571,7 @@ export function evalShock(u, t, paopao = 'dusk') {
   p.squashY = lerp(1.0, 0.90, decay) + 0.04 * wobZ;
   p.stretchXZ = lerp(1.0, 1.08, decay) - 0.02 * wobZ;
   p.roll = (si || nian ? 0.21 : 0.17) * wobX;
-  p.pitch = (si || nian ? 0.14 : 0.11) * wobZ - 0.05 * decay;
+  p.pitch = (isLong ? 0.08 : (si || nian ? 0.14 : 0.11)) * wobZ - (isLong ? 0.03 : 0.05) * decay;
   p.footFL = [ 0.04 * decay, 0.03 * Math.max(0, wobX),  0.04 * wobZ];
   p.footFR = [-0.04 * decay, 0.03 * Math.max(0, -wobX), -0.04 * wobZ];
   p.footBL = [ 0.04 * decay, 0, -0.03 * decay];
@@ -559,9 +594,9 @@ export const evalDizzy = evalShock;
 
 export function evalNod(u, t, paopao = 'dusk') {
   const p = restPose();
-  if (paopao === 'nian' || paopao === 'si') {
+  if (paopao === 'nian' || paopao === 'longnian' || paopao === 'si') {
     const s2 = Math.abs(Math.sin(clamp(u, 0, 1) * PI * 2.0));
-    p.pitch = -0.20 * s2 + 0.09 * (1 - s2);
+    p.pitch = (paopao === 'longnian' ? 0.55 : 1.0) * (-0.20 * s2 + 0.09 * (1 - s2));
     p.squashY = 1.0 - 0.10 * s2;
     p.stretchXZ = 1.0 + 0.06 * s2;
     p.footFL = [-0.02, 0.05 * s2, 0.04];
@@ -600,6 +635,80 @@ export function evalLoading(t, paopao = 'dusk') {
   p.spinnerAlpha = 1.0;
   p.spinnerPhase = (t * 0.9) % 1.0;
   return p;
+}
+
+export function evalSocial(kind, u, t, paopao = 'dusk') {
+  const env = smoothstep(0.0, 0.12, u) * (1.0 - smoothstep(0.86, 1.0, u));
+  if (kind === 'nianTease') {
+    const p = evalHappyHop(t, paopao, t * 10.6);
+    p.bounceY *= 0.85 * env;
+    p.fxHearts = 0.85 * env;
+    return p;
+  }
+  if (kind === 'duskShy') {
+    const p = evalIdle(t, 0.88, paopao);
+    p.roll = 0.16 * env + 0.03 * Math.sin(t * 3.0) * env;
+    p.pitch = -0.05 * env;
+    p.swayYaw = 0.22 * env;
+    p.lookX = -0.04 * env;
+    p.blush = 0.55 * env;
+    p.tailWag = 0.26 * Math.sin(t * 4.0) * env;
+    return p;
+  }
+  if (kind === 'shuCare') {
+    const p = evalNod(u, t, paopao);
+    p.pitch *= 0.72;
+    p.blush = 0.35 * env;
+    p.fxHearts = 0.9 * env;
+    p.eyeOpen = lerp(0.85, 0.55, Math.sin(clamp(u, 0, 1) * PI));
+    return p;
+  }
+  if (kind === 'lingSip') {
+    const p = evalIdle(t, 0.65, paopao);
+    const sway = Math.sin(t * 2.6);
+    p.roll = 0.12 * Math.sin(t * 2.2) * env;
+    p.swayYaw = 0.09 * sway * env;
+    p.tailWag = 0.44 * sway * env;
+    p.tailLift = 0.18 * env;
+    p.charmSwingX = 0.42 * Math.sin(t * 2.6 - 0.5) * env;
+    p.charmSwingZ = 0.22 * Math.cos(t * 2.2) * env;
+    p.charmTwist = 0.24 * sway * env;
+    p.blush = 0.38 * env;
+    return p;
+  }
+  if (kind === 'wangPonder') {
+    const p = evalIdle(t, 0.72, paopao);
+    p.pitch = (-0.11 * Math.sin(clamp(u, 0, 1) * PI) - 0.04 * Math.sin(clamp(u, 0, 1) * PI * 2.0)) * env;
+    p.hornWiggle = 0.065 * Math.sin(t * 11.0) * env;
+    p.beadJiggle = 0.036 * Math.abs(Math.sin(t * 11.0)) * env;
+    p.tailWag = 0.08 * Math.sin(t * 1.6);
+    return p;
+  }
+  if (kind === 'siGreet') {
+    const p = restPose();
+    const s = Math.sin(t * 9.5);
+    const hop = hopArc(t * 5.6);
+    p.bounceY = 0.14 * hop * env;
+    p.pitch = (0.14 + 0.08 * hop) * env;
+    p.roll = 0.12 * s * env;
+    p.swayYaw = 0.18 * s * env;
+    p.squashY = 1.0 + 0.09 * (hop - 0.4) * env;
+    p.stretchXZ = 1.0 - 0.05 * (hop - 0.4) * env;
+    p.footFL = [0.02, 0.07 * Math.max(0, s) * env, 0.06 * Math.max(0, s) * env];
+    p.footFR = [-0.02, 0.07 * Math.max(0, -s) * env, 0.06 * Math.max(0, -s) * env];
+    p.tailWag = 0.52 * s * env;
+    p.tailLift = (0.24 + 0.08 * hop) * env;
+    p.charmSwingX = 0.28 * s * env;
+    p.charmSwingZ = 0.20 * hop * env;
+    p.beadJiggle = 0.032 * hop * env;
+    p.expr = FaceExpr.Happy;
+    p.eyeOpen = 1.0;
+    p.blush = 0.62 * env;
+    p.fxSpark = 0.55 * hop * env;
+    p.fxPhase = t;
+    return p;
+  }
+  return evalNod(u, t, paopao);
 }
 
 export const CLIPS = Object.freeze({

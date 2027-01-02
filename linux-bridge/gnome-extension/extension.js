@@ -43,6 +43,14 @@ export default class PaopaoCursorExtension extends Extension {
     this._stop();
     this._appOwner = owner;
     this._findOverlay(owner);
+    this._monitors = Main.layoutManager.connect('monitors-changed', () => {
+      this._arrange();
+      this._tell();
+    });
+    this._scroll = global.stage.connect('captured-event', (_, event) => {
+      if (event.type() === Clutter.EventType.SCROLL) this._wheel(event);
+      return Clutter.EVENT_PROPAGATE;
+    });
     this._tracker = global.backend.get_cursor_tracker?.() ?? Meta.CursorTracker.get_for_display(global.display);
     this._last = 0;
     this._moved = this._tracker.connect('position-invalidated', () => {
@@ -61,13 +69,16 @@ export default class PaopaoCursorExtension extends Extension {
   _stop() {
     if (!this._beat) return;
     GLib.source_remove(this._beat);
+    if (this._monitors) Main.layoutManager.disconnect(this._monitors);
+    if (this._scroll) global.stage.disconnect(this._scroll);
     if (this._tracker && this._moved) this._tracker.disconnect(this._moved);
     if (this._pressed) global.display.disconnect(this._pressed);
     this._beat = 0;
     this._appOwner = null;
+    this._appPid = null;
     this._overlay = null;
     if (this._overlayWindows) {
-      global.display.disconnect(this._overlayWindows);
+      global.window_manager.disconnect(this._overlayWindows);
       this._overlayWindows = 0;
     }
     this._moved = 0;
@@ -89,6 +100,7 @@ export default class PaopaoCursorExtension extends Extension {
           return;
         }
         if (this._appOwner !== owner) return;
+        this._appPid = pid;
         const arrange = (win) => {
           if (!win || win === this._overlay ||
               win.get_client_type() !== Meta.WindowClientType.WAYLAND ||
@@ -96,13 +108,35 @@ export default class PaopaoCursorExtension extends Extension {
           this._overlay = win;
           win.make_above();
           win.stick();
-          win.move_frame(false, 0, 0);
+          this._arrange();
         };
         this._overlayWindows = global.window_manager.connect('map', (_manager, actor) => {
           arrange(actor.meta_window);
         });
         for (const actor of global.get_window_actors()) arrange(actor.meta_window);
       });
+  }
+
+  _bounds() {
+    const monitors = Main.layoutManager.monitors;
+    if (!monitors?.length) return { x: 0, y: 0, width: global.screen_width, height: global.screen_height };
+    const x = Math.min(...monitors.map(m => m.x));
+    const y = Math.min(...monitors.map(m => m.y));
+    const width = Math.max(...monitors.map(m => m.x + m.width)) - x;
+    const height = Math.max(...monitors.map(m => m.y + m.height)) - y;
+    return { x, y, width, height };
+  }
+
+  _arrange() {
+    const { x, y, width, height } = this._bounds();
+    this._overlay?.move_resize_frame(false, x, y, width, height);
+  }
+
+  _wheel(event) {
+    const dir = event.get_scroll_direction();
+    const { UP, DOWN, SMOOTH } = Clutter.ScrollDirection;
+    const delta = dir === UP ? -1 : dir === DOWN ? 1 : dir === SMOOTH ? event.get_scroll_delta()[1] : 0;
+    if (Number.isFinite(delta) && delta) this._call('Wheel', delta);
   }
 
   _covered(x, y) {
@@ -124,6 +158,21 @@ export default class PaopaoCursorExtension extends Extension {
       return !!(w && w.is_fullscreen && w.is_fullscreen());
     } catch {
       return false;
+    }
+  }
+
+  _ledge() {
+    try {
+      const w = global.display.focus_window;
+      if (!w || w.minimized || w === this._overlay || w.is_fullscreen?.()) return null;
+      if (this._appPid != null && w.get_pid?.() === this._appPid) return null;
+      if (Meta.WindowType?.NORMAL != null && w.get_window_type?.() !== Meta.WindowType.NORMAL) return null;
+      if (Meta.MaximizeFlags?.BOTH != null && w.get_maximized?.() === Meta.MaximizeFlags.BOTH) return null;
+      const r = w.get_frame_rect?.();
+      if (!r || ![r.x, r.y, r.width, r.height].every(Number.isFinite) || r.width < 120 || r.height < 80) return null;
+      return [Math.round(r.x), Math.round(r.x + r.width), Math.round(r.y), Math.round(r.y + r.height)];
+    } catch {
+      return null;
     }
   }
 
@@ -149,13 +198,17 @@ export default class PaopaoCursorExtension extends Extension {
     }
     const covered = this._covered(x, y) ? 1 : 0;
     const full = this._isFullscreen() ? 1 : 0;
-    const bounds = this._overlay?.get_frame_rect();
-    const now = [
+    const bounds = this._bounds();
+    const fields = [
       Math.round(x), Math.round(y),
-      bounds?.x ?? 0, bounds?.y ?? 0,
-      bounds?.width ?? global.screen_width, bounds?.height ?? global.screen_height,
+      bounds.x, bounds.y,
+      bounds.width, bounds.height,
       covered, buttons, hotY, sprH, full,
-    ].join(' ');
+    ];
+    const ledge = full ? null : this._ledge();
+    if (ledge) fields.push(...ledge);
+    else fields.push(-2);
+    const now = fields.join(' ');
     if (now !== this._told) {
       this._told = now;
       this._call('At', now);
@@ -168,7 +221,7 @@ export default class PaopaoCursorExtension extends Extension {
       '/',
       APP,
       what,
-      text ? new GLib.Variant('(s)', [text]) : null,
+      text == null ? null : new GLib.Variant(typeof text === 'number' ? '(d)' : '(s)', [text]),
       null,
       Gio.DBusCallFlags.NO_AUTO_START,
       -1,
@@ -202,7 +255,7 @@ export default class PaopaoCursorExtension extends Extension {
     if (!keys) return true;
     const parts = keys.split('+');
     const key = parts.pop();
-    const accel = parts.map((p) => `<${p}>`).join('') + key;
+    const accel = parts.map((p) => `<${p === 'Ctrl' ? 'Control' : p}>`).join('') + key;
     this._action = global.display.grab_accelerator(accel, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
     if (!this._action) return false;
     Main.wm.allowKeybinding(Meta.external_binding_name_for_action(this._action), Shell.ActionMode.ALL);

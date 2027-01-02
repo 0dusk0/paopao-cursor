@@ -23,6 +23,7 @@
     }
 
     *, *::before, *::after { box-sizing: border-box; min-width: 0; }
+    [hidden] { display:none !important; }
     html, body { height: 100%; }
     body {
       margin: 0;
@@ -258,6 +259,28 @@
       background: var(--ground);
       color: var(--ink);
     }
+    .about-notice {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12.5px;
+      color: var(--text);
+    }
+    .about-notice b { font-size: 13.5px; color: var(--ink); }
+    .about-notice small { font-size: 12px; line-height: 1.45; }
+    .notice-link {
+      color: var(--accent);
+      font-weight: 700;
+      text-decoration: none;
+      word-break: break-all;
+    }
+    .notice-link:hover { text-decoration: underline; }
+    .notice-chip {
+      display: inline-flex;
+      align-items: center;
+      text-decoration: none;
+      color: var(--ink);
+    }
 
     #stage {
       display: grid;
@@ -386,6 +409,18 @@
       padding: 0;
       cursor: pointer;
     }
+    .code-input {
+      width: 100%;
+      height: 36px;
+      padding: 0 12px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--paper);
+      color: var(--ink);
+      font: 500 13px/1 Figtree, ui-monospace, monospace;
+      user-select: text;
+      -webkit-user-select: text;
+    }
 
     .chip-wrap {
       display: flex;
@@ -415,6 +450,13 @@
       font-weight: 700;
     }
     .dir-grid button.active { background: var(--accent); color: #fff; }
+
+    #drawer-sheet .drawer-head { gap: 12px; }
+    #drawer-sheet .drawer-head h3 { flex: none; white-space: nowrap; }
+    .sheet-controls { display: flex; flex: 1; gap: 8px; align-items: center; }
+    #sheet-paopao-seg { display: flex; flex: 1; }
+    #sheet-paopao-seg button { flex: 1 0 auto; padding: 0 4px; white-space: nowrap; }
+    .sheet-controls > button { flex: none; white-space: nowrap; }
 
     #sheet-canvas {
       width: 100%;
@@ -448,7 +490,7 @@
 <body>
   <header>
     <div class="brand">
-      <div class="brand-icon"><canvas id="brand-canvas" width="76" height="76" style="width:38px;height:38px"></canvas></div>
+      <div class="brand-icon"><canvas id="brand-canvas" width="104" height="104" style="width:38px;height:38px"></canvas></div>
       <h1 class="brand-title">龙泡泡指针 <span class="brand-sub">Paopao Cursor</span></h1>
     </div>
     <button type="button" class="pill-btn" id="btn-sheet">12 宫格预览</button>
@@ -483,8 +525,14 @@
           <button type="button" data-mode="follow">跟随鼠标</button>
           <button type="button" data-mode="roam">自由散步</button>
           <button type="button" data-mode="stationary">原地停驻</button>
+          <button type="button" data-mode="perch">趴窗口栏</button>
         </div>
+        <label class="row" id="climb-row" style="display:none">
+          <span class="row-col"><b>沿窗口边缘攀爬</b></span>
+          <input type="checkbox" class="switch" id="opt-climb">
+        </label>
         <div id="dock-row" style="display:none;gap:6px;flex-wrap:wrap">
+          <button type="button" class="chip" id="pick-dock" title="下一次左键会同时点击下方窗口，Esc 取消">桌面选点</button>
           <button type="button" class="chip" data-dock="tl">停靠左上</button>
           <button type="button" class="chip" data-dock="tr">停靠右上</button>
           <button type="button" class="chip" data-dock="bl">停靠左下</button>
@@ -500,6 +548,12 @@
         </div>
         <div class="status-strip" id="status-strip"></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px" id="bridge-actions"></div>
+      </div>
+
+      <div class="card about-notice" id="official-notice">
+        <b>免费开源 · 谨防倒卖</b>
+        <small>本项目完全免费开源，若付费购得请立即退款并举报卖家。</small>
+        <a class="notice-link" href="https://github.com/0dusk0/paopao-cursor" target="_blank" rel="noopener noreferrer" data-official-link>https://github.com/0dusk0/paopao-cursor</a>
       </div>
     </section>
 
@@ -528,6 +582,14 @@
           <label class="box-row">
             <div class="row-col"><b>暖白贴纸描边</b></div>
             <input type="checkbox" class="switch" id="opt-sticker">
+          </label>
+          <label class="box-row">
+            <div class="row-col"><b>冲刺足迹</b></div>
+            <input type="checkbox" class="switch" id="opt-footprints">
+          </label>
+          <label class="box-row" id="footprint-style-row">
+            <div class="row-col"><b>足迹样式</b></div>
+            <select id="opt-footprint-style" class="chip" aria-label="足迹样式"></select>
           </label>
         </div>
       </div>
@@ -560,6 +622,17 @@
             <div class="row-col"><b>瞳色</b></div>
             <input type="color" id="dye-eye">
           </label>
+        </div>
+      </div>
+
+      <div>
+        <div class="group-title">配色分享</div>
+        <div class="box" style="padding:12px 14px;gap:10px">
+          <input type="text" id="share-code-input" class="code-input" placeholder="粘贴分享码" aria-label="配色分享码">
+          <div style="display:flex;gap:8px">
+            <button type="button" class="action-link" id="btn-copy-share" style="flex:1">复制分享码</button>
+            <button type="button" class="action-link secondary" id="btn-import-share">导入</button>
+          </div>
         </div>
       </div>
     </div>
@@ -609,8 +682,16 @@
             </div>
           </div>
           <label class="box-row">
-            <div class="row-col"><b>全屏自动隐藏</b></div>
-            <input type="checkbox" class="switch" id="opt-fullscreen">
+            <b>全屏隐藏</b>
+            <select id="fullscreen-mode" class="chip"><option value="all">全部全屏</option><option value="games">仅限游戏</option><option value="off">从不隐藏</option></select>
+          </label>
+          <div class="box-row" hidden>
+            <small id="last-app" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></small>
+            <button class="chip" type="button" id="allow-fullscreen" title="放行上次全屏程序" disabled>放行上次</button>
+          </div>
+          <label class="box-row" hidden>
+            <b>截图隐身</b>
+            <input type="checkbox" class="switch" id="opt-capture">
           </label>
         </div>
       </div>
@@ -653,9 +734,23 @@
           </div>
         </div>
         <div class="box">
+          <label class="box-row" id="autostart-row" style="display:none">
+            <div class="row-col"><b>开机自启动</b><small id="autostart-hint" aria-live="polite"></small></div>
+            <input type="checkbox" class="switch" id="opt-autostart" disabled>
+          </label>
           <div class="box-row">
             <div class="row-col"><b>暂停快捷键</b></div>
-            <span class="badge" id="lbl-hotkey">Alt+Shift+D</span>
+            <button class="chip" type="button" id="lbl-hotkey" title="修饰键加字母或数字，Esc 取消">Alt+Shift+D</button>
+          </div>
+          <div class="box-row" hidden>
+            <button class="chip" type="button" id="quit-app">退出程序</button>
+          </div>
+        </div>
+        <div class="box" id="prefs-about-box" style="padding:12px 14px;gap:6px">
+          <div class="row"><b>关于 · 免费开源声明</b><small>GPL-3.0</small></div>
+          <small style="color:var(--text);line-height:1.5">本项目完全免费开源，谨防倒卖。源代码遵循 GPL-3.0，美术与动画资产受 ASSETS_LICENSE.md 约束，仅限个人非商业使用。</small>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:2px">
+            <a class="chip notice-chip" href="https://github.com/0dusk0/paopao-cursor" target="_blank" rel="noopener noreferrer" data-official-link>官方仓库：0dusk0/paopao-cursor</a>
           </div>
         </div>
       </div>
@@ -665,7 +760,10 @@
   <aside class="drawer" id="drawer-viewer">
     <div class="drawer-head">
       <h3>全部动作</h3>
-      <button type="button" class="icon-btn close-drawer" aria-label="关闭">✕</button>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button type="button" class="action-link" id="btn-export-gif">导出 GIF</button>
+        <button type="button" class="icon-btn close-drawer" aria-label="关闭">✕</button>
+      </div>
     </div>
     <div class="drawer-body">
       <div class="chip-wrap" id="viewer-clips"></div>
@@ -701,14 +799,8 @@
   <aside class="drawer wide" id="drawer-sheet">
     <div class="drawer-head">
       <h3>12 宫格预览</h3>
-      <div style="display:flex;gap:8px;align-items:center">
-        <div class="seg" style="width:392px" id="sheet-paopao-seg">
-          <button type="button" data-spaopao="dusk">夕泡泡</button>
-          <button type="button" data-spaopao="shu">黍泡泡</button>
-          <button type="button" data-spaopao="nian">年泡泡</button>
-          <button type="button" data-spaopao="si">祀泡泡</button>
-          <button type="button" data-spaopao="ling">令泡泡</button>
-        </div>
+      <div class="sheet-controls">
+        <div class="seg" id="sheet-paopao-seg" aria-label="预览角色"></div>
         <button type="button" class="action-link" id="btn-dl-sheet">下载 PNG</button>
         <button type="button" class="icon-btn close-drawer" aria-label="关闭">✕</button>
       </div>

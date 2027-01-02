@@ -14,7 +14,7 @@ const link = (r, suffix, label) => {
 };
 const join = (...parts) => parts.filter(Boolean).join(' · ');
 const exe = r => link(r, 'PaopaoCursor-windows-x64.exe', '下载 Windows x64 便携版 · EXE');
-const gifs = r => link(r, '-gifs.zip', '五角色 GIF 合集');
+const gifs = r => r && link(r, '-gifs.zip', version(r).startsWith('v1.') ? '五角色 GIF 合集' : '七角色 GIF 合集');
 const checksum = r => link(r, 'SHA256SUMS.txt', 'SHA-256 校验文件');
 const archive = '展开原始发布说明';
 
@@ -24,7 +24,7 @@ export function current(releases) {
 }
 
 function winRow(main, win, base) {
-  const source = exe(win) ? win : main;
+  const source = exe(win) && (!exe(main) || compare(win, main) < 0) ? win : main;
   const files = join(exe(source), link(source, '-setup.exe', '安装版 EXE'), link(source, '.msi', 'MSI'),
     source === win && win && '[版本说明](' + win.html_url + ')');
   return '| Windows x64 | ' + (files || '[Windows 使用说明](' + base + '/tree/windows)') + ' |';

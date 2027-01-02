@@ -1,11 +1,10 @@
+import { PAOPAO_LIST, getPaopao } from './paopao_catalog.js';
 import { preparePaopaoFrame } from './paopao_frame.js';
 
 export function supportsDesktopShader(gl) {
-  // WebView2 can silently fall back to D3D11 or a software adapter. Check
-  // before submitting the shader, since compile itself may block the UI.
   const ext = gl.getExtension('WEBGL_debug_renderer_info');
   const renderer = ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL);
-  return /Vulkan/i.test(renderer) && !/SwiftShader|llvmpipe|WARP|Microsoft Basic/i.test(renderer);
+  return !!renderer && !/SwiftShader|llvmpipe|softpipe|WARP|Microsoft Basic|software rasterizer/i.test(renderer);
 }
 
 const VERT_SRC = `
@@ -15,7 +14,14 @@ void main() {
 }
 `;
 
-const FRAG_SRC = `
+function scalar(value) {
+  if (!Number.isFinite(value)) throw new TypeError('Invalid shader parameter');
+  return Number.isInteger(value) ? value + '.0' : String(value);
+}
+
+export function fragmentSource(species) {
+  const { body, horns, dorsal, tail, ornament, face, marking, material, fx } = species;
+  return `#define PAOPAO_FIXED ${species.index}
 precision highp float;
 
 const float PI = 3.14159265359;
@@ -25,13 +31,14 @@ uniform vec2  uResolution;
 uniform vec2  uCenter;
 uniform float uPxPerUnit;
 uniform float uInvPxPerUnit;
-uniform int   uPaopao;
+
 uniform int   uExpr;
 uniform float uEyeOpen;
 uniform vec2  uLook;
 uniform float uBlush;
 uniform float uBounceY;
 uniform float uLongAmt;
+uniform float uSpineBend;
 uniform float uMasterAlpha;
 uniform float uOutlineScale;
 uniform float uStickerBorder;
@@ -231,47 +238,147 @@ vec3 mulT3(mat3 m, vec3 v) {
   return vec3(dot(m[0], v), dot(m[1], v), dot(m[2], v));
 }
 
+float sdBox2D(vec2 p, vec2 b, float r) {
+  vec2 q = abs(p) - (b - vec2(r));
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
 float evalDuskWaistRelief(vec3 q) {
   if (q.y < 0.08) return 1.0;
-  float centerZ = mix(-0.27, 0.04, uLongAmt);
+  float centerZ = mix(-0.23, 0.04, uLongAmt);
   float centerY = mix(0.44, 0.74, uLongAmt);
   float dz = q.z - centerZ, dy = q.y - centerY;
   float uLocal = dz * uWaistRot.x + dy * uWaistRot.y;
-  if (abs(uLocal) > 0.30) return 1.0;
+  if (abs(uLocal) > 0.34) return 1.0;
   float vLocal = -dz * uWaistRot.y + dy * uWaistRot.x;
-  float u = uLocal - vLocal * mix(0.20, 0.0, uLongAmt);
-  if (abs(u) > 0.16) return 1.0;
+  float u = uLocal + vLocal * mix(0.08, 0.0, uLongAmt);
+  if (abs(u) > 0.22) return 1.0;
   float ax = abs(q.x);
   float s = (ax + abs(vLocal) < 1e-5) ? 0.0 : atan(ax, vLocal) * 0.48;
-  if (s < 0.10 || s > 1.02) return 1.0;
-  vec2 p = vec2(u, s);
-  float d = sdSeg2D(p, vec2(-0.082, 0.16), vec2( 0.082, 0.16));
-  d = min(d, sdSeg2D(p, vec2( 0.082, 0.16), vec2( 0.082, 0.47)));
-  d = min(d, sdSeg2D(p, vec2( 0.082, 0.47), vec2(-0.082, 0.47)));
-  d = min(d, sdSeg2D(p, vec2(-0.082, 0.47), vec2(-0.082, 0.25)));
-  d = min(d, sdSeg2D(p, vec2(-0.082, 0.25), vec2( 0.012, 0.25)));
-  d = min(d, sdSeg2D(p, vec2( 0.012, 0.25), vec2( 0.012, 0.37)));
-  d = min(d, sdSeg2D(p, vec2(-0.082, 0.47), vec2(-0.082, 0.57)));
-  d = min(d, sdSeg2D(p, vec2(-0.082, 0.57), vec2( 0.082, 0.57)));
-  d = min(d, sdSeg2D(p, vec2( 0.082, 0.57), vec2( 0.082, 0.92)));
-  d = min(d, sdSeg2D(p, vec2( 0.082, 0.92), vec2(-0.082, 0.92)));
-  d = min(d, sdSeg2D(p, vec2(-0.082, 0.92), vec2(-0.082, 0.67)));
-  d = min(d, sdSeg2D(p, vec2(-0.082, 0.67), vec2( 0.012, 0.67)));
-  d = min(d, sdSeg2D(p, vec2( 0.012, 0.67), vec2( 0.012, 0.81)));
-  return d - 0.019;
+  if (s > 1.32) return 1.0;
+
+  const float sMid = 0.625;
+  const float a = 0.056;
+  const float p = a * 1.41421356;
+  const float w = 0.0245;
+  const float rc = 0.0045;
+  const float tCenter = 0.158;
+  float t = abs(s - sMid);
+  float dt = t - tCenter;
+  float xi  = (-u - dt) * 0.70710678;
+  float eta = (-u + dt) * 0.70710678;
+
+  float botStemS = mix(1.22, 1.00, uLongAmt);
+  float stemEnd = (s < sMid) ? (sMid - tCenter) : (botStemS - sMid - tCenter);
+  float d = sdSeg2D(vec2(u, dt), vec2(0.0, 2.0 * a), vec2(0.0, stemEnd)) - w;
+  d = min(d, sdBox2D(vec2(xi + p,       eta + 0.5 * w), vec2(w,           p + 0.5 * w), rc));
+  d = min(d, sdBox2D(vec2(xi,           eta + p),       vec2(p + w,       w),           rc));
+  d = min(d, sdBox2D(vec2(xi - p,       eta),           vec2(w,           p + w),       rc));
+  d = min(d, sdBox2D(vec2(xi - 0.5 * p, eta - p),       vec2(0.5 * p + w, w),           rc));
+  d = min(d, sdBox2D(vec2(xi,           eta - 0.5 * p), vec2(w,           0.5 * p + w), rc));
+  return d;
+}
+
+float evalLongNianBackSpikes(vec3 q) {
+  float L = uLongAmt;
+  float sz0 = mix(0.56, -0.20, L);
+  float sy0 = mix(0.90, 1.62, L);
+  float sz1 = mix(-1.26, -0.58, L);
+  float sy1 = mix(0.815, 0.42, L);
+  float dz = sz1 - sz0, dy = sy1 - sy0;
+  float segLen = length(vec2(dz, dy));
+  float tz = dz / segLen, ty = dy / segLen;
+  float nz = ty, ny = -tz;
+  float rz = q.z - sz0, ry = q.y - sy0;
+  float t = rz * tz + ry * ty;
+  float n = rz * nz + ry * ny;
+
+  const float numTeeth = 14.0;
+  float pitch = segLen / numTeeth;
+  float idx = clamp(floor(t / pitch), 0.0, numTeeth - 1.0);
+  float lt = t - (idx + 0.5) * pitch;
+
+  float taper = 1.0 - 0.36 * smoothstep(9.0, 13.5, idx);
+  float hTip = 0.120 * taper;
+  float hBase = -0.055;
+  float halfB = pitch * 0.68;
+
+  float alt = abs(lt);
+  float dBot = hBase - n;
+  float ex = halfB, ey = hBase - hTip;
+  float eInv = 1.0 / max(ex * ex + ey * ey, 1e-6);
+  float vx = alt, vy = n - hTip;
+  float hSeg = clamp((vx * ex + vy * ey) * eInv, 0.0, 1.0);
+  float distSide = length(vec2(vx - ex * hSeg, vy - ey * hSeg));
+  float sideSign = (vx * ey - vy * ex) >= 0.0 ? 1.0 : -1.0;
+  float d2;
+  if (dBot > 0.0 && alt <= halfB) {
+    d2 = dBot;
+  } else if (sideSign > 0.0 && dBot <= 0.0) {
+    d2 = -min(distSide, -dBot);
+  } else {
+    d2 = distSide;
+  }
+
+  float hFrac = clamp((n - hBase) / max(hTip - hBase, 1e-4), 0.0, 1.0);
+  float wx = abs(q.x) - mix(0.044, 0.008, hFrac);
+  return length(max(vec2(d2, wx), 0.0)) + min(max(d2, wx), 0.0) - 0.013;
+}
+
+float evalLongNianSash(float x, float y) {
+  const float s2 = 0.70710678;
+  float dy = y - 0.04;
+  float xi = (x + dy) * s2;
+  float eta = (x - dy) * s2;
+
+  float dTop1 = abs(eta + 2.15) - 0.22;
+  float dTop2 = abs(eta + 1.33) - 0.33;
+
+  float dDiaTL = sdBox2D(vec2(xi - 0.02, eta + 0.45), vec2(0.70, 0.23), 0.0);
+  float dDiaTR = sdBox2D(vec2(xi - 0.48, eta + 0.03), vec2(0.24, 0.65), 0.0);
+  float dDiaBL = sdBox2D(vec2(xi + 0.45, eta + 0.08), vec2(0.23, 0.60), 0.0);
+  float dDiaIB = sdBox2D(vec2(xi + 0.31, eta - 0.33), vec2(0.37, 0.19), 0.0);
+  float dDiaIT = sdBox2D(vec2(xi + 0.10, eta - 0.24), vec2(0.16, 0.28), 0.0);
+  float dDia = min(dDiaTL, min(dDiaTR, min(dDiaBL, min(dDiaIB, dDiaIT))));
+
+  float dVert = max(sdBox2D(vec2(x - 0.77, y + 0.96), vec2(0.23, 1.24), 0.0), xi - 0.72);
+  float dLowDiag = max(abs(xi + 1.32) - 0.26, -(y + 2.35));
+  dLowDiag = max(dLowDiag, y + 0.36);
+  float dLowHoriz = max(sdBox2D(vec2(x - 0.48, y + 2.11), vec2(0.56, 0.24), 0.0), -(xi + 1.58));
+  float dMidFrame = max(min(dVert, min(dLowDiag, dLowHoriz)), (x - y - 3.12) * s2);
+  dMidFrame = max(dMidFrame, -(y + 2.35));
+
+  float dBotDiag = max(abs(xi + 2.04) - 0.21, -(y + 2.98));
+  dBotDiag = max(dBotDiag, y + 1.50);
+  float dBotHoriz = max(sdBox2D(vec2(x - 0.42, y + 2.77), vec2(0.62, 0.21), 0.0), -(xi + 2.25));
+  float dBot = max(min(dBotDiag, dBotHoriz), -(y + 2.98));
+
+  float d = min(dTop1, min(dTop2, min(dDia, min(dMidFrame, dBot))));
+  return max(d, abs(x) - 0.98);
+}
+
+float spineOffset(float z) {
+  float t = clamp(z, -1.54, 0.96);
+  return uSpineBend * (0.72 * t * abs(t) - 0.38 * t - 0.08);
 }
 
 float evalBody(vec3 q) {
-  float frontW = smoothstep(-0.35, 0.35, q.z) * (1.0 - uLongAmt);
-  float cheekW = 1.0 + ((uPaopao == 3) ? 0.098 : 0.085) * smoothstep(0.60, 0.10, q.y) * frontW;
+  vec3 head = uPHead;
+${body.flexible ? `
+  q.x -= spineOffset(q.z);
+  head.x = 0.0;
+` : ''}
+  float frontZ = (${body.flexible}) ? (q.z - 0.74) : q.z;
+  float frontW = smoothstep(-0.35, 0.35, frontZ) * (1.0 - uLongAmt);
+  float cheekW = 1.0 + ${scalar(body.cheek)} * smoothstep(0.60, 0.10, q.y) * frontW;
   vec3 qs = vec3(q.x / cheekW, q.y, q.z);
-  float d = smin(sdEllipsoid(qs - uPHead, uHeadRad), sdCap(qs, uBodyA[0], uBodyB[0]), 0.19);
+  float d = smin(sdEllipsoid(qs - head, uHeadRad), sdCap(qs, uBodyA[0], uBodyB[0]), 0.19);
   d = smin(d, sdCap(qs, uBodyA[1], uBodyB[1]), 0.19);
-  d = smin(d, sdCap(qs, uBodyA[2], uBodyB[2]), 0.16);
+  d = smin(d, sdCap(qs, uBodyA[2], uBodyB[2]), (${body.flexible}) ? 0.21 : 0.16);
   if (uLongAmt < 0.95) {
     d = mix(smax(d, 0.052 - q.y, 0.13), d, uLongAmt);
   }
-  if (uPaopao == 0 && d < 0.06 && q.y > 0.08) {
+  if (${body.relief} && d < 0.06 && q.y > 0.08) {
     float dPat = evalDuskWaistRelief(q);
     if (dPat < 0.024) {
       float fadeY = smoothstep(0.08, 0.15, q.y);
@@ -279,7 +386,7 @@ float evalBody(vec3 q) {
       d -= relief * 0.017;
     }
   }
-  return d * ((uPaopao == 0) ? 0.86 : 0.94);
+  return d * ((${body.relief}) ? 0.86 : 0.94);
 }
 
 float evalHorns(vec3 q) {
@@ -289,9 +396,11 @@ float evalHorns(vec3 q) {
 }
 
 float evalHornGradT(vec3 q) {
-  if (uPaopao == 3) {
+${horns.gradient === 'green' ? `
+  {
     return clamp((q.y - (uHornLA[0].y + 0.02)) / max(uHornLB[1].y - uHornLA[0].y - 0.04, 0.1), 0.0, 1.0);
   }
+` : ''}
   vec2 L1 = sdCapT(q, uHornLA[0], uHornLB[0]);
   vec2 L2 = sdCapT(q, uHornLA[1], uHornLB[1]);
   float dLMain = smin(L1.x, L2.x, 0.042);
@@ -307,34 +416,56 @@ float evalHornGradT(vec3 q) {
   float dR = smin(dRMain, RF.x, uHornForkK);
 
   if (dL <= dR) {
-    return (LF.x < dLMain - 0.015) ? ((uPaopao == 1) ? 0.0 : LF.y) : tLMain;
+    return (LF.x < dLMain - 0.015) ? ((${horns.gradient === 'blue'}) ? 0.0 : LF.y) : tLMain;
   }
-  return (RF.x < dRMain - 0.015) ? ((uPaopao == 1) ? 0.0 : RF.y) : tRMain;
+  return (RF.x < dRMain - 0.015) ? ((${horns.gradient === 'blue'}) ? 0.0 : RF.y) : tRMain;
 }
 
 float evalBead(vec3 q) {
-  if (uPaopao == 0) {
+  if (${ornament.kind === 'none'}) return 1e6;
+${ornament.kind === 'knot' ? `
+  {
     return sdCap(q, uKnotA, uKnotB);
-  } else if (uPaopao == 2) {
+  }
+` : ornament.kind === 'pendant' ? `
+  {
     return sdEllipsoid(q - uBeadCenter, vec3(0.088, 0.082, 0.088));
-  } else if (uPaopao == 3) {
+  }
+` : ornament.kind === 'double' ? `
+  {
     vec3 pb = mulT3(uRightBeadBasis, q - uRightBeadCenter);
     float dRing = min(sdBeadRing9(pb, 0.220, 0.068), sdTorusY(pb, 0.220, 0.012));
     float dBlue = sdEllipsoid(q - uBeadCenter, vec3(0.076, 0.076, 0.076));
     return min(dRing, dBlue);
-  } else if (uPaopao == 4) {
-    return sdEllipsoid(q - uBeadCenter, vec3(0.052, 0.050, 0.052));
   }
+` : ornament.kind === 'gourd' ? `
+  {
+    return sdEllipsoid(q - uBeadCenter, vec3(0.066, 0.063, 0.066));
+  }
+` : ornament.kind === 'stones' ? `
+  {
+    vec3 pb = mulT3(uRightBeadBasis, q - uRightBeadCenter);
+    return min(sdBeadRing13(pb, 0.232, 0.052), sdTorusY(pb, 0.232, 0.013));
+  }
+` : ''}
   return sdBeadRing13(mulT3(uRightBeadBasis, q - uRightBeadCenter), 0.182, 0.048);
 }
 
 float evalSpikes(vec3 q) {
+${body.flexible ? `
+  q.x -= spineOffset(q.z);
+` : ''}
   float d = sdDorsal(q, uSpikeP01[0], uSpikeP2B[0], uSpikeMeta[0]);
   d = min(d, sdDorsal(q, uSpikeP01[1], uSpikeP2B[1], uSpikeMeta[1]));
   d = min(d, sdDorsal(q, uSpikeP01[2], uSpikeP2B[2], uSpikeMeta[2]));
   if (uNumSpikes > 3) {
     d = min(d, sdDorsal(q, uSpikeP01[3], uSpikeP2B[3], uSpikeMeta[3]));
   }
+${dorsal.backRow ? `
+  {
+    d = min(d, evalLongNianBackSpikes(q));
+  }
+` : ''}
   return d;
 }
 
@@ -348,17 +479,21 @@ float evalFeet(vec3 q) {
 
 float evalTail(vec3 q) {
   vec3 pt = mulT3(uTailBasis, q - uTailAnchor);
-  float dSweep = smin(smin(sdCap(pt, uTailA[0], uTailB[0]), sdCap(pt, uTailA[1], uTailB[1]), 0.055), sdCap(pt, uTailA[2], uTailB[2]), 0.040);
+  float dSweep = smin(smin(sdCap(pt, uTailA[0], uTailB[0]), sdCap(pt, uTailA[1], uTailB[1]), ${scalar(tail.blend[0])}), sdCap(pt, uTailA[2], uTailB[2]), ${scalar(tail.blend[1])});
+  ${tail.plume ? `
+
   float d = smin(sdEllipsoid(pt - vec3(0.0, 0.03, -0.13), vec3(0.175, 0.145, 0.165)), dSweep, 0.065);
   d = smin(d, sdEllipsoid(pt - vec3(0.0, -0.02, -0.26), vec3(0.135, 0.095, 0.110)), 0.055);
   d = smin(d, sdEllipsoid(vec3(abs(pt.x), pt.y, pt.z) - vec3(0.105, 0.060, -0.18), vec3(0.095, 0.105, 0.125)), 0.055);
   if (uTailA[3].w > 0.0) {
-    d = smin(d, sdCap(pt, uTailA[3], uTailB[3]), 0.050);
+    d = smin(d, sdCap(pt, uTailA[3], uTailB[3]), ${scalar(tail.blend[2])});
   }
   return d;
+  ` : `return smin(dSweep, sdCap(pt, uTailA[3], uTailB[3]), ${scalar(tail.blend[2])});`}
 }
 
 float evalTailSwirl(vec3 q) {
+  if (${!tail.plume}) return 0.0;
   vec3 pt = mulT3(uTailBasis, q - uTailAnchor);
   vec2 sc = vec2(pt.z + 0.175, pt.y - 0.075);
   float sr = length(sc);
@@ -366,59 +501,122 @@ float evalTailSwirl(vec3 q) {
   float spiralR = 0.028 + 0.020 * (sa + PI);
   float dSp = min(abs(sr - spiralR), abs(sr - (spiralR + 0.125)));
   float sideVis = smoothstep(0.05, 0.12, abs(pt.x));
-  float swLo = (uPaopao == 1) ? 0.009 : 0.013;
-  float swHi = (uPaopao == 1) ? 0.023 : 0.028;
+  float swLo = ${scalar(tail.swirl[0])};
+  float swHi = ${scalar(tail.swirl[1])};
   return (1.0 - smoothstep(swLo, swHi, dSp)) * smoothstep(0.022, 0.048, sr) * (1.0 - smoothstep(0.125, 0.155, sr)) * sideVis;
 }
 
 float evalLingGourd(vec3 q) {
   vec3 pt = mulT3(uLeftTagBasis, q - uLeftTagAnchor);
-  float dUp = sdEllipsoid(pt + vec3(0.0, 0.052, 0.0), vec3(0.072, 0.065, 0.072));
-  float dLo = sdEllipsoid(pt + vec3(0.0, 0.178, 0.0), vec3(0.104, 0.100, 0.104));
-  return smin(dUp, dLo, 0.026);
+  float dUp = sdEllipsoid(pt - vec3(0.0, 0.080, 0.0), vec3(0.075, 0.073, 0.075));
+  float dLo = sdEllipsoid(pt + vec3(0.0, 0.104, 0.0), vec3(0.108, 0.105, 0.108));
+  return smin(dUp, dLo, 0.014);
 }
 
 float evalLingTassel(vec3 q) {
-  vec3 mid = mix(uKnotA.xyz, uKnotB.xyz, 0.48) + vec3(0.0, -0.030, 0.018);
-  vec4 midC = vec4(mid, 0.028);
-  float dMain = smin(sdCap(q, uKnotA, midC), sdCap(q, midC, uKnotB), 0.022);
-  float dSplay = sdCap(q, vec4(mid + vec3(0.012, 0.008, -0.008), 0.022), vec4(uKnotB.xyz + vec3(0.032, 0.012, -0.014), 0.022));
-  return smin(dMain, dSplay, 0.018);
+  vec3 c = mix(uKnotA.xyz, uKnotB.xyz, 0.20);
+  vec4 cCap = vec4(c, 0.019);
+  float dCap = sdCap(q, vec4(uKnotA.xyz, 0.024), cCap);
+  float dBand = sdEllipsoid(q - c, vec3(0.027, 0.015, 0.027));
+  float dCore = sdCap(q, cCap, vec4(uKnotB.xyz, 0.032));
+  vec4 cThin = vec4(c, 0.018);
+  float d1 = sdCap(q, cThin, vec4(uKnotB.xyz + vec3( 0.042, 0.008,  0.020), 0.022));
+  float d2 = sdCap(q, cThin, vec4(uKnotB.xyz + vec3(-0.042, 0.008, -0.020), 0.022));
+  float d3 = sdCap(q, cThin, vec4(uKnotB.xyz + vec3( 0.020, 0.008, -0.042), 0.022));
+  float d4 = sdCap(q, cThin, vec4(uKnotB.xyz + vec3(-0.020, 0.008,  0.042), 0.022));
+  float dSkirt = smin(dCore, min(min(d1, d2), min(d3, d4)), 0.016);
+  return smin(min(dCap, dBand), dSkirt, 0.010);
+}
+
+vec2 evalWangTailStrap(vec3 q) {
+  vec3 pc = mulT3(uLeftCordBasis, q - uLeftCordCenter);
+  float radD = abs(length(pc.xz) - 0.214) - 0.032;
+  float widD = abs(pc.y) - 0.056;
+  float dBand = length(max(vec2(radD, widD), 0.0)) + min(max(radD, widD), 0.0) - 0.009;
+  vec3 bp = vec3(pc.x - 0.252, pc.y, pc.z + 0.012);
+  float bq1 = length(vec2(bp.y * 1.12, bp.z * 0.88)) - 0.050;
+  float bq2 = length(vec2((bp.y + 0.018) * 1.15, (bp.z - 0.016) * 0.92)) - 0.036;
+  float dBuckle = min(length(vec2(bq1, bp.x)) - 0.016, length(vec2(bq2, bp.x - 0.006)) - 0.013);
+  return vec2(dBand, dBuckle);
+}
+
+vec2 evalWangTasselParts(vec3 q) {
+  vec3 pt = mulT3(uLeftTagBasis, q - uLeftTagAnchor);
+  float dKnot = sdRoundBox(pt - vec3(0.004, -0.030, 0.0), vec3(0.024, 0.038, 0.062), 0.014);
+  float d1 = sdCap(pt, vec4( 0.005, -0.040, -0.028, 0.021), vec4( 0.011, -0.405, -0.084, 0.017));
+  float d2 = sdCap(pt, vec4(-0.004, -0.040, -0.010, 0.022), vec4(-0.006, -0.440, -0.028, 0.018));
+  float d3 = sdCap(pt, vec4( 0.005, -0.040,  0.010, 0.022), vec4( 0.008, -0.435,  0.030, 0.018));
+  float d4 = sdCap(pt, vec4(-0.004, -0.040,  0.028, 0.021), vec4(-0.004, -0.392,  0.082, 0.017));
+  float dStrands = min(min(d1, d2), min(d3, d4));
+  return vec2(dKnot, dStrands);
 }
 
 float evalCord(vec3 q) {
-  if (uPaopao == 4) {
-    float dLoop = sdTorusY(mulT3(uLeftCordBasis, q - uLeftCordCenter), 0.134, 0.038);
+  if (${ornament.kind === 'none'}) return 1e6;
+${ornament.kind === 'stones' ? `
+  {
+    vec2 wb = evalWangTailStrap(q);
+    return min(wb.x, wb.y);
+  }
+` : ''}
+${ornament.kind === 'gourd' ? `
+  {
+    vec3 pc = mulT3(uLeftCordBasis, q - uLeftCordCenter);
+    float rLim = length(pc) - 0.78;
+    float dSkin = evalBody(q) - 0.008;
+    float dP1 = (pc.y - 0.05 * pc.z) * 0.998;
+    float dP2 = (pc.y + 0.54 * pc.z) * 0.880;
+    float dLoopRear = max((length(vec2(dSkin, dP1)) - 0.017) * 0.78, rLim);
+    float dLoopFront = max((length(vec2(dSkin, dP2)) - 0.017) * 0.78, rLim);
     float dLink = sdCap(q, uLinkCordA, uLinkCordB);
     vec3 pt = mulT3(uLeftTagBasis, q - uLeftTagAnchor);
-    float dWaist = sdTorusY(pt + vec3(0.0, 0.102, 0.0), 0.068, 0.019);
-    float dCork = sdEllipsoid(pt - vec3(0.0, 0.020, 0.0), vec3(0.024, 0.030, 0.024));
-    float dStub = sdEllipsoid(pt + vec3(0.0, 0.272, 0.0), vec3(0.015, 0.026, 0.015));
-    return min(min(dLoop, dLink), min(dWaist, min(dCork, dStub)));
+    float dWaist1 = sdTorusY(vec3(pt.x, pt.y * 0.96 + pt.z * 0.28, -pt.y * 0.28 + pt.z * 0.96), 0.075, 0.028);
+    float dWaist2 = sdTorusY(vec3(pt.x, pt.y * 0.96 - pt.z * 0.28,  pt.y * 0.28 + pt.z * 0.96), 0.075, 0.027);
+    float dWaist = smin(dWaist1, dWaist2, 0.008);
+    float dStem1 = sdCap(pt, vec4(0.0, 0.144, 0.0, 0.014), vec4(0.014, 0.194, -0.022, 0.010));
+    float dStem2 = sdCap(pt, vec4(0.014, 0.194, -0.022, 0.010), vec4(0.024, 0.214, -0.058, 0.014));
+    float dStem = smin(dStem1, dStem2, 0.006);
+    return min(min(dLoopRear, dLoopFront), min(dLink, min(dWaist, dStem)));
   }
-  if (uPaopao == 3) return min(sdCap(q, uKnotA, uKnotB), sdCap(q, uLinkCordA, uLinkCordB));
-  if (uPaopao == 2) return sdCap(q, uLinkCordA, uLinkCordB);
-  if (uPaopao == 0) {
+` : ''}
+  if (${ornament.kind === 'double'}) return min(sdCap(q, uKnotA, uKnotB), sdCap(q, uLinkCordA, uLinkCordB));
+  if (${ornament.kind === 'pendant'}) return sdCap(q, uLinkCordA, uLinkCordB);
+${ornament.kind === 'knot' ? `
+  {
     float dLoop = sdTorusY(mulT3(uLeftCordBasis, q - uLeftCordCenter), 0.182, 0.025);
     return min(dLoop, sdCap(q, uLinkCordA, uLinkCordB));
   }
+` : ''}
   return min(sdTorusY(mulT3(uLeftCordBasis, q - uLeftCordCenter), 0.162, 0.022), sdCap(q, uLinkCordA, uLinkCordB));
 }
 
 float evalTag(vec3 q) {
-  if (uPaopao == 4) return min(evalLingGourd(q), evalLingTassel(q));
+  if (${ornament.kind === 'none'}) return 1e6;
+  if (${ornament.kind === 'gourd'}) return min(evalLingGourd(q), evalLingTassel(q));
+${ornament.kind === 'stones' ? `
+  {
+    vec2 wt = evalWangTasselParts(q);
+    return smin(wt.x, wt.y, 0.012);
+  }
+` : ''}
   vec3 pt = mulT3(uLeftTagBasis, q - uLeftTagAnchor);
-  float halfY = (uPaopao == 0) ? 0.205 : ((uPaopao == 2) ? 0.188 : ((uPaopao == 3) ? 0.185 : 0.228));
-  float halfZ = (uPaopao == 0) ? 0.072 : ((uPaopao == 2) ? 0.066 : ((uPaopao == 3) ? 0.068 : 0.070));
+  float halfY = ${scalar(ornament.length * 0.5)};
+  float halfZ = ${scalar(ornament.halfWidth)};
   pt.y += halfY + 0.004;
   return sdRoundBox(pt, vec3(0.014, halfY, halfZ), 0.005);
 }
 
 float evalTagEdge(vec3 q) {
-  if (uPaopao == 4) return (evalLingTassel(q) < evalLingGourd(q)) ? 1.0 : 0.0;
+  if (${ornament.kind === 'gourd'}) return (evalLingTassel(q) < evalLingGourd(q)) ? 1.0 : 0.0;
+${ornament.kind === 'stones' ? `
+  {
+    vec2 wt = evalWangTasselParts(q);
+    return (wt.x < wt.y) ? 1.0 : 0.0;
+  }
+` : ''}
   vec3 pt = mulT3(uLeftTagBasis, q - uLeftTagAnchor);
-  float halfY = (uPaopao == 0) ? 0.205 : ((uPaopao == 2) ? 0.188 : ((uPaopao == 3) ? 0.185 : 0.228));
-  float halfZ = (uPaopao == 0) ? 0.072 : ((uPaopao == 2) ? 0.066 : ((uPaopao == 3) ? 0.068 : 0.070));
+  float halfY = ${scalar(ornament.length * 0.5)};
+  float halfZ = ${scalar(ornament.halfWidth)};
   pt.y += halfY + 0.004;
   return min((halfY + 0.005) - abs(pt.y), (halfZ + 0.005) - abs(pt.z));
 }
@@ -474,7 +672,7 @@ vec4 evalBodyAlbedo(vec3 pLocal, vec3 nLocal, float aaWorld, out float accentMas
     float aa = max(0.015, aaWorld * 2.1);
     float faceFade = smoothstep(0.20, 0.36, nLocal.z);
 
-    if (uPaopao == 3) {
+    if (${face.style === 'kitten'}) {
       vec3 siBlush = vec3(0.910, 0.549, 0.518);
       float sideX = (fx >= 0.0) ? 0.625 : -0.625;
       vec2 sp = vec2(fx - sideX, fy + 0.315);
@@ -491,89 +689,100 @@ vec4 evalBodyAlbedo(vec3 pLocal, vec3 nLocal, float aaWorld, out float accentMas
     } else if (uBlush > 0.01) {
       vec2 bq = vec2((abs(fx) - 0.60) / 0.17, (fy + 0.28) / 0.095);
       float ba = (1.0 - smoothstep(0.42, 1.05, length(bq))) * uBlush * 0.54 * faceFade;
-      vec3 blushCol = (uPaopao == 0) ? vec3(0.91, 0.49, 0.52) : vec3(0.96, 0.66, 0.66);
+      vec3 blushCol = (${face.style === 'pout'}) ? vec3(0.91, 0.49, 0.52) : vec3(0.96, 0.66, 0.66);
       col = mix(col, blushCol, ba);
     }
 
+    bool hasFangs = (${face.style === 'fangs'});
     {
-      float browY = (uPaopao == 2) ? 0.43 : ((uPaopao == 0) ? 0.40 : 0.39);
-      if (uExpr == 2) browY = (uPaopao == 2) ? 0.45 : 0.43;
+      float browY = ${scalar(face.browY)};
+      if (uExpr == 2) browY = hasFangs ? 0.45 : 0.43;
       if (uExpr == 4) browY = 0.46;
       if (uExpr == 3) browY = 0.35;
       if (uExpr == 5) browY = 0.29;
       else if (uExpr == 0) browY = mix(0.29, browY, uEyeOpen);
 
-      float bx = abs(fx - lk.x * 0.32) - (uPaopao == 3 ? 0.28 : (uPaopao == 0 ? 0.38 : 0.36));
+      float bx = abs(fx - lk.x * 0.32) - ${scalar(face.browX)};
       float by = fy - lk.y * 0.32 - browY;
-      if (uPaopao == 2 && uExpr != 5 && uExpr != 4 && uExpr != 2) {
+      if (hasFangs && uExpr != 5 && uExpr != 4 && uExpr != 2) {
         float rx = bx * 0.956 + by * 0.292;
         float ry = -bx * 0.292 + by * 0.956;
         bx = rx; by = ry;
       }
-      float rxR = uPaopao == 3 ? 0.098 : (uPaopao == 0 ? 0.105 : (uPaopao == 4 ? 0.112 : 0.122));
-      float ryR = uPaopao == 3 ? 0.084 : (uPaopao == 0 ? 0.085 : 0.078);
+      float rxR = ${scalar(face.browRx)};
+      float ryR = ${scalar(face.browRy)};
       vec2 bp = vec2(bx / rxR, by / ryR);
       float dBrow = (length(bp) - 1.0) * 0.092;
       float fillA = (1.0 - smoothstep(-aa, aa, dBrow)) * faceFade;
-      float rimA = uPaopao == 3 ? 0.0 : (1.0 - smoothstep(0.0, aa + 0.015, abs(dBrow))) * faceFade;
+      float rimA = ${face.style === 'kitten'} ? 0.0 : (1.0 - smoothstep(0.0, aa + 0.015, abs(dBrow))) * faceFade;
       col = mix(col, uBrowFill, fillA);
-      if (uPaopao == 3) inkMask = max(inkMask, fillA);
+      if (${face.style === 'kitten'}) inkMask = max(inkMask, fillA);
       col = mix(col, uBrowEdge, rimA * 0.85);
       accentMask = max(accentMask, max(fillA, rimA * 0.85));
     }
 
     float ax = abs(fx);
     float fxL = fx - lk.x;
-    float ex = abs(fxL) - ((uPaopao == 3) ? 0.43 : 0.45);
+    float ex = abs(fxL) - ${scalar(face.eyeX)};
     float ey = fy - lk.y;
 
     if (uExpr == 0) {
       float open01 = clamp(uEyeOpen, 0.0, 1.0);
-      if (uPaopao == 4 && fxL < 0.0) {
+      if (${face.style === 'wink'} && fxL < 0.0) {
         float exW = fxL + 0.45;
         float dWink = sdSeg2D(vec2(exW, ey), vec2(-0.172, -0.112), vec2(0.172, -0.068)) - 0.036;
         float wa = (1.0 - smoothstep(-aa, aa, dWink)) * faceFade;
         col = mix(col, uInkCol, wa);
         inkMask = max(inkMask, wa);
       } else {
-        float halfW = (uPaopao == 2) ? 0.186 : ((uPaopao == 3) ? 0.202 : ((uPaopao == 4) ? 0.200 : 0.196));
-        float botCapCenterY = (uPaopao == 2) ? -0.190 : ((uPaopao == 0) ? -0.186 : ((uPaopao == 4) ? -0.182 : -0.172));
-        float topOpenY = (uPaopao == 2) ? 0.182 : ((uPaopao == 3) ? 0.156 : ((uPaopao == 0) ? 0.148 : ((uPaopao == 4) ? 0.145 : 0.135)));
+        float halfW = ${scalar(face.halfW)};
+        float botCapCenterY = ${scalar(face.bottom)};
+        float topOpenY = ${scalar(face.top)};
         float curTopY = mix(-0.235, topOpenY, open01);
-        float lidSlope = (uPaopao == 2) ? (0.37 * open01) : ((uPaopao == 3) ? (0.21 * open01) : ((uPaopao == 4) ? (-0.11 * open01) : 0.0));
+        float lidSlope = ${scalar(face.slope)} * open01;
 
         if (open01 > 0.08) {
-          float capTopPad = (uPaopao == 2) ? 0.12 : ((uPaopao == 3) ? 0.08 : 0.05);
+          float capTopPad = ${scalar(face.capPad)};
           float dCap = sdSeg2D(vec2(ex, ey), vec2(0.0, topOpenY + capTopPad), vec2(0.0, botCapCenterY)) - halfW;
           float dClip = (ey - (curTopY + lidSlope * ex)) / sqrt(1.0 + lidSlope * lidSlope);
           float dEyeShape = max(dCap, dClip);
           float eyeFillA = (1.0 - smoothstep(-aa, aa, dEyeShape)) * faceFade;
           float gT = clamp((ey - (botCapCenterY - halfW)) / max(topOpenY - (botCapCenterY - halfW), 0.1), 0.0, 1.0);
-          vec3 eyeCol = mix(uEyeColBot, uEyeColTop, gT);
+          bool whiteEye = (${face.style === 'split'} && fxL < 0.0);
+          vec3 eyeCol = whiteEye
+            ? ((uUseCustomEye > 0.5) ? mix(uEyeColTop, vec3(0.96, 0.95, 0.92), 0.75) : mix(vec3(0.918, 0.898, 0.855), vec3(0.957, 0.941, 0.910), gT))
+            : mix(uEyeColBot, uEyeColTop, gT);
           col = mix(col, eyeCol, eyeFillA);
           accentMask = max(accentMask, eyeFillA);
 
-          if (uPaopao == 3) {
+${face.style === 'kitten' ? `
+          {
             float dHi = length(vec2(ex + 0.055, ey - (curTopY - 0.115))) - 0.042;
             float dGlint = (abs(ex - 0.058) + abs(ey - (botCapCenterY - 0.035))) * 0.707 - 0.028;
             float hiA = (1.0 - smoothstep(-aa * 0.7, aa * 0.7, dHi)) * eyeFillA * 0.48;
             float glA = (1.0 - smoothstep(-aa * 0.7, aa * 0.7, dGlint)) * eyeFillA * 0.28;
             col = mix(col, vec3(0.96, 0.995, 1.0), max(hiA, glA));
-          } else {
-            float dOut = abs(dEyeShape) - ((uPaopao == 0 || uPaopao == 4) ? 0.021 : 0.019);
-            float outA = (1.0 - smoothstep(-aa, aa, dOut)) * faceFade;
-            col = mix(col, uInkCol, outA);
-            inkMask = max(inkMask, outA);
           }
+` : `
+          {
+            float dOut = abs(dEyeShape) - ${scalar(face.outline)};
+            float outA = (1.0 - smoothstep(-aa, aa, dOut)) * faceFade;
+            if (whiteEye) {
+              col = mix(col, vec3(0.639, 0.522, 0.267), outA);
+              accentMask = max(accentMask, outA);
+            } else {
+              col = mix(col, uInkCol, outA);
+              inkMask = max(inkMask, outA);
+            }
+          }
+`}
         }
 
-        float archAmt = (uPaopao == 2) ? mix(0.015, -0.008, open01)
-          : ((uPaopao == 3) ? mix(0.032, -0.008, open01)
-          : ((uPaopao == 0 || uPaopao == 4) ? mix(0.040, -0.010, open01) : mix(0.055, -0.028, open01)));
+        float archAmt = mix(${scalar(face.lid.arch[0])}, ${scalar(face.lid.arch[1])}, open01);
         float arch = archAmt * (ex * ex) / (halfW * halfW);
-        float lidInW = halfW + ((uPaopao == 2) ? 0.030 : ((uPaopao == 3) ? 0.038 : mix(0.030, (uPaopao == 0 || uPaopao == 4) ? 0.064 : 0.055, open01)));
-        float lidOutW = halfW + ((uPaopao == 2) ? mix(0.035, 0.074, open01) : ((uPaopao == 3) ? mix(0.032, 0.058, open01) : mix(0.030, (uPaopao == 0 || uPaopao == 4) ? 0.070 : 0.055, open01)));
-        float lidThick = mix(0.032, (uPaopao == 0 || uPaopao == 3 || uPaopao == 4) ? 0.047 : 0.043, open01);
+        float lidInW = halfW + mix(${scalar(face.lid.inner[0])}, ${scalar(face.lid.inner[1])}, open01);
+        float lidOutW = halfW + mix(${scalar(face.lid.outer[0])}, ${scalar(face.lid.outer[1])}, open01);
+        float lidThick = mix(0.032, ${scalar(face.lid.thickness)}, open01);
         float dLid = sdSeg2D(vec2(ex, ey - arch), vec2(-lidInW, curTopY + 0.008 - lidSlope * lidInW), vec2(lidOutW, curTopY + 0.008 + lidSlope * lidOutW)) - lidThick;
         float lidA = (1.0 - smoothstep(-aa, aa, dLid)) * faceFade;
         col = mix(col, uInkCol, lidA);
@@ -597,11 +806,11 @@ vec4 evalBodyAlbedo(vec3 pLocal, vec3 nLocal, float aaWorld, out float accentMas
       col = mix(col, uInkCol, pa);
       inkMask = max(inkMask, pa);
     } else if (uExpr == 4) {
-      float eyeOff = (uPaopao == 3) ? 0.43 : 0.45;
+      float eyeOff = (${face.style === 'kitten'}) ? 0.43 : 0.45;
       float sSign = (fx >= 0.0) ? 1.0 : -1.0;
       vec2 sp = vec2(fx - sSign * eyeOff, fy + 0.075);
       float sr = length(sp);
-      float fillA = (1.0 - smoothstep(-aa, aa, sr - 0.212)) * faceFade * ((uPaopao == 0) ? 0.92 : 0.72);
+      float fillA = (1.0 - smoothstep(-aa, aa, sr - 0.212)) * faceFade * ((${face.style === 'pout'}) ? 0.92 : 0.72);
       col = mix(col, vec3(0.99, 0.99, 0.98), fillA);
       accentMask = max(accentMask, fillA);
       float ang = ((abs(sp.x) + abs(sp.y) < 1e-6) ? 0.0 : atan(sp.y, sp.x)) * sSign + uFxExtra.x * 7.2;
@@ -613,7 +822,7 @@ vec4 evalBodyAlbedo(vec3 pLocal, vec3 nLocal, float aaWorld, out float accentMas
       col = mix(col, uInkCol, spA);
       inkMask = max(inkMask, spA);
     } else if (uExpr == 5) {
-      float dArc = (uPaopao == 2)
+      float dArc = hasFangs
         ? (sdArc2D(vec2(ex, ey), vec2(0.0, -0.04), 0.205, -0.80 * PI, -0.20 * PI) - 0.034)
         : (sdArc2D(vec2(ex, ey), vec2(0.0, -0.02), 0.24, -0.70 * PI, -0.30 * PI) - 0.032);
       float sa = (1.0 - smoothstep(-aa, aa, dArc)) * faceFade;
@@ -635,7 +844,7 @@ vec4 evalBodyAlbedo(vec3 pLocal, vec3 nLocal, float aaWorld, out float accentMas
       float wa = (1.0 - smoothstep(-aa, aa, dW)) * faceFade;
       col = mix(col, uInkCol, wa);
       inkMask = max(inkMask, wa);
-      if (uPaopao == 2 || uPaopao == 3) {
+      if (hasFangs || ${face.style === 'kitten'}) {
         float dFang = sdTriangle2D(vec2(fx, fy), vec2(0.052, -0.338), vec2(0.126, -0.332), vec2(0.090, -0.440));
         float fa = (1.0 - smoothstep(-aa, aa, dFang)) * faceFade;
         col = mix(col, vec3(1.0), fa);
@@ -653,13 +862,18 @@ vec4 evalBodyAlbedo(vec3 pLocal, vec3 nLocal, float aaWorld, out float accentMas
       float wa = (1.0 - smoothstep(-aa, aa, dWave)) * faceFade;
       col = mix(col, uInkCol, wa);
       inkMask = max(inkMask, wa);
-    } else if (uPaopao == 0) {
+    } else if (${face.style === 'pout'}) {
       float dPout = sdArc2D(vec2(fx, fy), vec2(0.0, -0.445), 0.098, 0.18 * PI, 0.82 * PI) - 0.024;
       float pa = (1.0 - smoothstep(-aa, aa, dPout)) * faceFade;
       col = mix(col, uInkCol, pa);
       inkMask = max(inkMask, pa);
+    } else if (${face.style === 'split'}) {
+      float dFrown = sdSeg2D(vec2(ax, fy), vec2(0.0, -0.312), vec2(0.078, -0.366)) - 0.021;
+      float fa = (1.0 - smoothstep(-aa, aa, dFrown)) * faceFade;
+      col = mix(col, uInkCol, fa);
+      inkMask = max(inkMask, fa);
     } else {
-      if (uPaopao == 4 && uExpr != 5) {
+      if (${face.style === 'wink'} && uExpr != 5) {
         vec2 bp0 = vec2(fx + 0.155, fy + 0.285);
         vec2 br = vec2(bp0.x * 0.900 - bp0.y * 0.436, bp0.x * 0.436 + bp0.y * 0.900);
         float dBlep = (length(vec2(br.x / 0.066, br.y / 0.052)) - 1.0) * 0.054;
@@ -674,7 +888,7 @@ vec4 evalBodyAlbedo(vec3 pLocal, vec3 nLocal, float aaWorld, out float accentMas
       float wa = (1.0 - smoothstep(-aa, aa, dW)) * faceFade;
       col = mix(col, uInkCol, wa);
       inkMask = max(inkMask, wa);
-      if (uPaopao == 2 && uExpr == 5) {
+      if (hasFangs && uExpr == 5) {
         float dLine = sdSeg2D(vec2(fx, fy), vec2(0.125, -0.355), vec2(0.145, -0.468)) - 0.024;
         float dDrop = length(vec2((fx - 0.148) / 0.056, (fy + 0.492) / 0.064)) - 1.0;
         float dDrool = min(dLine, dDrop * 0.056);
@@ -690,7 +904,8 @@ vec4 evalBodyAlbedo(vec3 pLocal, vec3 nLocal, float aaWorld, out float accentMas
     }
   }
 
-  if (uPaopao == 0) {
+${marking === 'cloud' ? `
+  {
     float dPat = evalDuskWaistRelief(q);
     if (dPat < 0.026) {
       float aa = max(0.006, aaWorld * 1.35);
@@ -705,7 +920,9 @@ vec4 evalBodyAlbedo(vec3 pLocal, vec3 nLocal, float aaWorld, out float accentMas
         accentMask = max(accentMask, strokeA * 0.98);
       }
     }
-  } else if (uPaopao == 2) {
+  }
+` : marking === 'flame' ? `
+  {
     float centerZ = mix(-0.26, 0.03, uLongAmt);
     float centerY = mix(0.44, 0.62, uLongAmt);
     float dz = q.z - centerZ, dy = q.y - centerY;
@@ -742,7 +959,32 @@ vec4 evalBodyAlbedo(vec3 pLocal, vec3 nLocal, float aaWorld, out float accentMas
         }
       }
     }
-  } else if (uPaopao == 3) {
+  }
+` : marking === 'ribbons' ? `
+  {
+    float centerZ = mix(0.46, 0.14, uLongAmt);
+    float centerY = mix(0.47, 1.50, uLongAmt);
+    float dz = q.z - centerZ, dy = q.y - centerY;
+    float uLocal = dz * uWaistRot.x + dy * uWaistRot.y;
+    float vLocal = -dz * uWaistRot.y + dy * uWaistRot.x;
+    if (abs(uLocal) < 0.21) {
+      const float halfW = 0.142;
+      float x = -uLocal / halfW;
+      float ax = abs(q.x - spineOffset(q.z));
+      float s = (ax + abs(vLocal) < 1e-5) ? 0.0 : atan(ax, vLocal) * 0.37;
+      float y = (0.55 - s) / halfW;
+      float dSash = evalLongNianSash(x, y) * halfW;
+      float aa = max(0.007, aaWorld * 1.35);
+      float sashA = 1.0 - smoothstep(-aa, aa, dSash);
+      if (sashA > 0.005) {
+        vec3 sashBase = (uUseCustomAccent > 0.5) ? uAccentBase : vec3(0.855, 0.129, 0.208);
+        col = mix(col, sashBase, sashA);
+        accentMask = max(accentMask, sashA);
+      }
+    }
+  }
+` : marking === 'petals' ? `
+  {
     if (abs(nLocal.x) > 0.42) {
       float centerZ = mix(-0.19, 0.02, uLongAmt);
       float centerY = mix(0.44, 0.62, uLongAmt);
@@ -764,7 +1006,9 @@ vec4 evalBodyAlbedo(vec3 pLocal, vec3 nLocal, float aaWorld, out float accentMas
         accentMask = max(accentMask, max(fA, eA));
       }
     }
-  } else if (uPaopao == 1 && abs(nLocal.x) > 0.34) {
+  }
+` : marking === 'checks' ? `
+  if (abs(nLocal.x) > 0.34) {
     float centerZ = mix(-0.15, 0.04, uLongAmt);
     float centerY = mix(0.46, 0.66, uLongAmt);
     float dz = q.z - centerZ, dy = q.y - centerY;
@@ -787,6 +1031,31 @@ vec4 evalBodyAlbedo(vec3 pLocal, vec3 nLocal, float aaWorld, out float accentMas
       col = mix(col, vec3(0.420, 0.451, 0.486), (1.0 - smoothstep(-aa, aa, abs(minD) - 0.009)) * sideFade * 0.85);
     }
   }
+` : marking === 'crest' ? `
+  if (abs(nLocal.x) > 0.42) {
+    float centerZ = mix(-0.15, 0.04, uLongAmt);
+    float centerY = mix(0.44, 0.64, uLongAmt);
+    float dz = q.z - centerZ, dy = q.y - centerY;
+    float u = dz * uWaistRot.x + dy * uWaistRot.y;
+    float v = -dz * uWaistRot.y + dy * uWaistRot.x;
+    if (abs(u) < 0.27 && abs(v) < 0.27) {
+      float sideFade = smoothstep(0.42, 0.62, abs(nLocal.x));
+      float aa = max(0.007, aaWorld * 1.35);
+      float dH = sdSeg2D(vec2(u, v), vec2(-0.215, 0.0), vec2(0.215, 0.0)) - 0.017;
+      float dV = sdSeg2D(vec2(u, v), vec2(0.0, -0.220), vec2(0.0, 0.220)) - 0.017;
+      float dHub = (abs(u) + abs(v)) * 0.7071 - 0.068;
+      float dStar = smin(min(dH, dV), dHub, 0.018);
+      float dAll = max(dStar, 0.032 - length(vec2(u, v)));
+      vec3 fillCol = (uUseCustomAccent > 0.5) ? uAccentBase : vec3(0.659, 0.486, 0.251);
+      vec3 edgeCol = (uUseCustomAccent > 0.5) ? uAccentShad : vec3(0.455, 0.322, 0.141);
+      float fA = (1.0 - smoothstep(-aa, aa, dAll)) * sideFade * 0.94;
+      float eA = (1.0 - smoothstep(-aa, aa, abs(dAll) - 0.007)) * sideFade * 0.72;
+      col = mix(col, fillCol, fA);
+      col = mix(col, edgeCol, eA);
+      accentMask = max(accentMask, max(fA, eA));
+    }
+  }
+` : ''}
 
   return vec4(col, inkMask);
 }
@@ -815,39 +1084,66 @@ vec3 shadeHit(vec3 pLocal, vec3 nLocal, vec3 nCam, vec3 rdCam, vec3 rdLocal, int
     base = al.rgb;
     keepUnshaded = al.a;
     if (keepUnshaded > 0.96) return base;
-    if (uPaopao == 0) {
+${material === 'ink' ? `
+    {
       float warmC = clamp((base.r - base.b) * 2.2, 0.0, 1.0);
       vec3 baseLit = mix(base, vec3(1.0), 0.25);
       vec3 baseShad = base * vec3(0.72, 0.74, 0.78);
       lit = (accM > 0.2) ? mix(baseLit, vec3(1.0, 0.96, 0.88), warmC * 0.25) : mix(uBodyLit, baseLit, 0.35);
       shad = (accM > 0.2) ? baseShad : mix(uBodyShad, baseShad, 0.35);
-    } else if (uPaopao == 2) {
+    }
+` : material === 'scarlet' || material === 'rose' ? `
+    {
       float redC = clamp((base.r - base.b) * 2.2, 0.0, 1.0);
-      lit = mix(mix(base, vec3(1.0), 0.35), vec3(0.898, 0.259, 0.212), redC);
-      shad = mix(base * vec3(0.895, 0.870, 0.850), vec3(0.557, 0.078, 0.071), redC * 0.80);
-    } else {
+      vec3 rLit = (${material === 'rose'}) ? vec3(0.937, 0.267, 0.329) : vec3(0.898, 0.259, 0.212);
+      vec3 rShad = (${material === 'rose'}) ? vec3(0.573, 0.067, 0.125) : vec3(0.557, 0.078, 0.071);
+      lit = mix(mix(base, vec3(1.0), 0.35), rLit, redC);
+      shad = mix(base * vec3(0.895, 0.870, 0.850), rShad, redC * 0.80);
+    }
+` : material === 'ash' ? `
+    {
+      lit = mix(base, vec3(1.0), 0.32);
+      shad = base * vec3(0.880, 0.872, 0.862);
+    }
+` : `
+    {
       lit = mix(base, vec3(1.0), 0.35);
       shad = base * vec3(0.855, 0.885, 0.915);
     }
+`}
   } else if (mat == 2) {
-    if (uPaopao == 0 || uPaopao == 4) {
+${horns.gradient === 'aqua' ? `
+    {
       float tipGlow = smoothstep(0.55, 0.95, clamp(aux, 0.0, 1.0)) * 0.22;
       base = mix(uAccentBase, uAccentLit, tipGlow);
       lit = uAccentLit;
       shad = uAccentShad;
-    } else if (uPaopao == 2) {
+    }
+` : horns.gradient === 'grey' ? `
+    {
+      float tipGlow = smoothstep(0.55, 0.95, clamp(aux, 0.0, 1.0)) * 0.14;
+      base = mix(vec3(0.529, 0.525, 0.514), vec3(0.651, 0.647, 0.631), tipGlow);
+      lit = vec3(0.651, 0.647, 0.631);
+      shad = vec3(0.361, 0.357, 0.345);
+    }
+` : horns.gradient === 'red' ? `
+    {
       float tipGlow = smoothstep(0.55, 0.95, clamp(aux, 0.0, 1.0)) * 0.25;
       base = (uUseCustomAccent > 0.5) ? uAccentBase : mix(uAccentBase, vec3(0.91, 0.35, 0.20), tipGlow);
       lit = uAccentLit;
       shad = uAccentShad;
-    } else if (uPaopao == 3) {
+    }
+` : horns.gradient === 'green' ? `
+    {
       float g = smoothstep(0.24, 0.86, clamp(aux, 0.0, 1.0));
       vec3 loB = vec3(0.682, 0.714, 0.737), loL = vec3(0.816, 0.843, 0.863), loS = vec3(0.490, 0.522, 0.545);
       vec3 hiB = (uUseCustomAccent > 0.5) ? mix(vec3(0.235, 0.251, 0.271), uAccentShad, 0.55) : vec3(0.235, 0.251, 0.271);
       vec3 hiL = (uUseCustomAccent > 0.5) ? mix(vec3(0.345, 0.369, 0.392), uAccentBase, 0.55) : vec3(0.345, 0.369, 0.392);
       vec3 hiS = (uUseCustomAccent > 0.5) ? mix(vec3(0.133, 0.145, 0.157), uAccentShad, 0.65) : vec3(0.133, 0.145, 0.157);
       base = mix(loB, hiB, g); lit = mix(loL, hiL, g); shad = mix(loS, hiS, g);
-    } else {
+    }
+` : `
+    {
       float g = clamp(aux, 0.0, 1.0);
       vec3 yelB = vec3(0.906, 0.820, 0.239), yelL = vec3(0.961, 0.890, 0.392), yelS = vec3(0.761, 0.667, 0.133);
       vec3 hMid = vec3(0.557, 0.584, 0.847);
@@ -860,44 +1156,81 @@ vec3 shadeHit(vec3 pLocal, vec3 nLocal, vec3 nCam, vec3 rdCam, vec3 rdLocal, int
         base = mix(hMid, uAccentBase, t); lit = mix(hMid, uAccentLit, t); shad = uAccentShad;
       }
     }
+`}
   } else if (mat == 3) {
-    if (uPaopao == 0) {
+${ornament.kind === 'knot' ? `
+    {
       float qy = pLocal.y * uScaleInv.y;
       float gr = 0.5 + 0.5 * sin(qy * 215.0);
       base = mix(vec3(0.549, 0.071, 0.071), vec3(0.816, 0.149, 0.141), 0.50 + 0.50 * gr);
       lit = vec3(0.922, 0.275, 0.243);
       shad = vec3(0.549, 0.071, 0.071);
-    } else if (uPaopao == 2) {
+    }
+` : ornament.kind === 'pendant' ? `
+    {
       base = vec3(0.949, 0.878, 0.690); lit = vec3(1.0, 0.969, 0.847); shad = vec3(0.737, 0.643, 0.431);
       isGlossyBead = true;
-    } else if (uPaopao == 3) {
+    }
+` : ornament.kind === 'double' ? `
+    {
       if (pLocal.x < 0.0) {
         base = vec3(0.965, 0.863, 0.259); lit = vec3(1.0, 0.949, 0.510); shad = vec3(0.800, 0.651, 0.094);
       } else {
         base = vec3(0.404, 0.522, 0.776); lit = vec3(0.561, 0.663, 0.894); shad = vec3(0.267, 0.361, 0.588);
       }
       isGlossyBead = true;
-    } else if (uPaopao == 4) {
-      base = vec3(0.420, 0.714, 0.949); lit = vec3(0.651, 0.847, 1.000); shad = vec3(0.220, 0.478, 0.753);
+    }
+` : ornament.kind === 'gourd' ? `
+    {
+      base = vec3(0.475, 0.678, 0.902); lit = vec3(0.659, 0.824, 0.980); shad = vec3(0.294, 0.486, 0.722);
+    }
+` : ornament.kind === 'stones' ? `
+    {
+      vec3 q = vec3(pLocal.x * uScaleInv.x, pLocal.y * uScaleInv.y, pLocal.z * uScaleInv.x);
+      vec3 pb = mulT3(uRightBeadBasis, q - uRightBeadCenter);
+      float ang = (abs(pb.x) + abs(pb.z) < 1e-6) ? 0.0 : atan(pb.z, pb.x);
+      float fk = mod(floor(ang * (13.0 / TAU) + 0.5) + 13.0, 13.0);
+      bool isWhite = (abs(fk - 1.0) < 0.5 || abs(fk - 5.0) < 0.5 || abs(fk - 9.0) < 0.5)
+        && sdBeadRing13(pb, 0.232, 0.052) <= sdTorusY(pb, 0.232, 0.013) + 0.004;
+      if (isWhite) {
+        base = vec3(0.953, 0.949, 0.933); lit = vec3(1.0); shad = vec3(0.773, 0.765, 0.737);
+      } else {
+        base = vec3(0.118, 0.122, 0.133); lit = vec3(0.294, 0.306, 0.329); shad = vec3(0.047, 0.051, 0.055);
+      }
       isGlossyBead = true;
-    } else {
+    }
+` : `
+    {
       base = vec3(0.894, 0.925, 0.914); lit = vec3(1.0); shad = vec3(0.671, 0.741, 0.722);
       isGlossyBead = true;
     }
+`}
   } else if (mat == 7) {
-    if (uPaopao == 0) { base = vec3(0.816, 0.149, 0.141); lit = vec3(0.922, 0.275, 0.243); shad = vec3(0.549, 0.071, 0.071); }
-    else if (uPaopao == 2) { base = vec3(0.471, 0.102, 0.094); lit = vec3(0.627, 0.157, 0.141); shad = uOutlineCol; }
-    else if (uPaopao == 3) { base = vec3(0.404, 0.522, 0.776); lit = vec3(0.561, 0.663, 0.894); shad = vec3(0.267, 0.361, 0.588); }
-    else if (uPaopao == 4 && length(pLocal * uScaleInv.xyx - uLeftCordCenter) < 0.176) {
-      base = vec3(0.902, 0.710, 0.227); lit = vec3(0.973, 0.847, 0.408); shad = vec3(0.690, 0.502, 0.106);
+    if (${ornament.kind === 'knot'}) { base = vec3(0.816, 0.149, 0.141); lit = vec3(0.922, 0.275, 0.243); shad = vec3(0.549, 0.071, 0.071); }
+    else if (${ornament.kind === 'pendant'}) { base = vec3(0.471, 0.102, 0.094); lit = vec3(0.627, 0.157, 0.141); shad = uOutlineCol; }
+    else if (${ornament.kind === 'double'}) { base = vec3(0.404, 0.522, 0.776); lit = vec3(0.561, 0.663, 0.894); shad = vec3(0.267, 0.361, 0.588); }
+    else if (${ornament.kind === 'gourd'}) {
+      float braid = 0.5 + 0.5 * sin((pLocal.x + pLocal.y + pLocal.z) * 115.0);
+      base = mix(vec3(0.631, 0.475, 0.306), vec3(0.780, 0.624, 0.447), braid * 0.22);
+      lit = vec3(0.780, 0.624, 0.447);
+      shad = vec3(0.420, 0.294, 0.165);
+    }
+    else if (${ornament.kind === 'stones'}) {
+      vec3 q = vec3(pLocal.x * uScaleInv.x, pLocal.y * uScaleInv.y, pLocal.z * uScaleInv.x);
+      vec2 wb = evalWangTailStrap(q);
+      if (wb.y < wb.x + 0.004) {
+        base = vec3(0.788, 0.651, 0.322); lit = vec3(0.929, 0.824, 0.510); shad = vec3(0.549, 0.431, 0.165);
+      } else {
+        base = vec3(0.110, 0.114, 0.125); lit = vec3(0.290, 0.302, 0.329); shad = vec3(0.043, 0.047, 0.051);
+      }
       isGlossyBead = true;
     }
-    else if (uPaopao == 4) { base = vec3(0.494, 0.302, 0.169); lit = vec3(0.659, 0.427, 0.259); shad = vec3(0.306, 0.173, 0.082); }
     else { base = vec3(0.941, 0.953, 0.961); lit = vec3(1.0); shad = vec3(0.753, 0.796, 0.831); }
   } else if (mat == 8) {
     vec3 q = vec3(pLocal.x * uScaleInv.x, pLocal.y * uScaleInv.y, pLocal.z * uScaleInv.x);
     vec3 pt = mulT3(uLeftTagBasis, q - uLeftTagAnchor);
-    if (uPaopao == 0) {
+${ornament.kind === 'knot' ? `
+    {
       float py = pt.y + 0.209;
       float pz = pt.z;
       float splitW = max(0.009, aaWorld * 1.35);
@@ -921,7 +1254,9 @@ vec3 shadeHit(vec3 pLocal, vec3 nLocal, vec3 nCam, vec3 rdCam, vec3 rdLocal, int
       }
       float stitchA = 1.0 - smoothstep(0.0, max(0.009, aaWorld * 1.15), aux);
       base = mix(base, vec3(0.95, 0.94, 0.91), stitchA * 0.68);
-    } else if (uPaopao == 2) {
+    }
+` : ornament.kind === 'pendant' ? `
+    {
       float py = pt.y + 0.192;
       float pz = pt.z;
       float splitW = max(0.010, aaWorld * 1.4);
@@ -940,7 +1275,9 @@ vec3 shadeHit(vec3 pLocal, vec3 nLocal, vec3 nCam, vec3 rdCam, vec3 rdLocal, int
         base = mix(base, rB, sA); lit = mix(lit, rL, sA);
       }
       base = mix(base, uOutlineCol, (1.0 - smoothstep(0.0, splitW * 1.15, abs(py - 0.052))) * 0.55);
-    } else if (uPaopao == 3) {
+    }
+` : ornament.kind === 'double' ? `
+    {
       float py = pt.y + 0.189;
       float splitW = max(0.009, aaWorld * 1.35);
       float blueFrac = smoothstep(0.096 - splitW, 0.096 + splitW, py);
@@ -948,20 +1285,37 @@ vec3 shadeHit(vec3 pLocal, vec3 nLocal, vec3 nCam, vec3 rdCam, vec3 rdLocal, int
       lit  = mix(vec3(1.000, 0.957, 0.549), vec3(0.561, 0.663, 0.894), blueFrac);
       shad = mix(vec3(0.808, 0.671, 0.102), vec3(0.267, 0.361, 0.588), blueFrac);
       base = mix(base, uOutlineCol, (1.0 - smoothstep(0.0, splitW * 1.25, abs(py - 0.096))) * 0.78);
-    } else if (uPaopao == 4) {
+    }
+` : ornament.kind === 'gourd' ? `
+    {
       if (aux < 0.5) {
         float ang = (abs(pt.x) + abs(pt.z) < 1e-5) ? 0.0 : atan(pt.z, pt.x);
         float rib = 0.5 + 0.5 * cos(ang * 6.0);
-        base = mix(vec3(0.859, 0.565, 0.322), vec3(0.957, 0.714, 0.478), rib * 0.14);
-        lit = vec3(0.957, 0.714, 0.478);
-        shad = vec3(0.620, 0.361, 0.165);
+        base = mix(vec3(0.851, 0.545, 0.259), vec3(0.949, 0.698, 0.439), rib * 0.14);
+        lit = vec3(0.949, 0.698, 0.439);
+        shad = vec3(0.612, 0.349, 0.133);
       } else {
-        float strand = 0.5 + 0.5 * sin(pLocal.x * 88.0 + pLocal.z * 88.0);
-        base = mix(vec3(0.902, 0.710, 0.227), vec3(0.973, 0.847, 0.408), strand * 0.24);
-        lit = vec3(0.973, 0.847, 0.408);
-        shad = vec3(0.690, 0.502, 0.106);
+        float strand = 0.5 + 0.5 * sin(pLocal.x * 130.0 + pLocal.z * 130.0);
+        base = mix(vec3(0.859, 0.639, 0.141), vec3(0.969, 0.808, 0.329), strand * 0.28);
+        lit = vec3(0.969, 0.808, 0.329);
+        shad = vec3(0.608, 0.424, 0.071);
       }
-    } else {
+    }
+` : ornament.kind === 'stones' ? `
+    {
+      if (aux > 0.5) {
+        base = mix(vec3(0.714, 0.710, 0.694), vec3(0.839, 0.835, 0.816), 0.20);
+        lit = vec3(0.839, 0.835, 0.816);
+        shad = vec3(0.510, 0.506, 0.490);
+      } else {
+        float rib = 0.5 + 0.5 * sin(pt.z * 92.0);
+        base = mix(vec3(0.510, 0.506, 0.490), vec3(0.714, 0.710, 0.694), 0.72 + 0.28 * rib);
+        lit = vec3(0.839, 0.835, 0.816);
+        shad = vec3(0.510, 0.506, 0.490);
+      }
+    }
+` : `
+    {
       float py = pt.y + 0.232;
       float hemW = max(0.009, aaWorld * 1.3);
       float hemA = 1.0 - smoothstep(-hemW, hemW, abs(py + 0.182) - 0.011);
@@ -969,15 +1323,29 @@ vec3 shadeHit(vec3 pLocal, vec3 nLocal, vec3 nCam, vec3 rdCam, vec3 rdLocal, int
       lit  = mix(vec3(0.941, 0.361, 0.212), vec3(0.969, 0.902, 0.408), hemA * 0.80);
       shad = mix(vec3(0.698, 0.188, 0.086), vec3(0.753, 0.659, 0.125), hemA * 0.80);
     }
+`}
   } else if (mat == 4 || mat == 5) {
-    if (uPaopao == 1) {
+    if (${material === 'grain'}) {
       base = vec3(0.906, 0.820, 0.239); lit = vec3(0.969, 0.902, 0.408); shad = vec3(0.753, 0.659, 0.125);
+    } else if (${material === 'ash'} && mat == 5) {
+      vec3 q = vec3(pLocal.x * uScaleInv.x, pLocal.y * uScaleInv.y, pLocal.z * uScaleInv.x);
+      float d0 = sdEllipsoid(q - uFootC[0], uFootR[0]);
+      float d1 = sdEllipsoid(q - uFootC[1], uFootR[1]);
+      float d2 = sdEllipsoid(q - uFootC[2], uFootR[2]);
+      float d3 = sdEllipsoid(q - uFootC[3], uFootR[3]);
+      if (d0 <= min(d1, min(d2, d3)) + 1e-4) {
+        base = vec3(0.486, 0.482, 0.471); lit = vec3(0.608, 0.604, 0.588); shad = vec3(0.329, 0.325, 0.314);
+      } else {
+        base = vec3(0.941, 0.867, 0.831); lit = vec3(0.980, 0.941, 0.918); shad = vec3(0.824, 0.729, 0.690);
+      }
     } else {
       base = uAccentBase; lit = uAccentLit; shad = uAccentShad;
     }
   } else if (mat == 6) {
-    if (uPaopao == 3 && uUseCustomAccent < 0.5) {
+    if (${material === 'jade'} && uUseCustomAccent < 0.5) {
       base = vec3(0.282, 0.302, 0.322); lit = vec3(0.400, 0.427, 0.455); shad = vec3(0.169, 0.180, 0.196);
+    } else if (${material === 'ash'}) {
+      base = vec3(0.404, 0.408, 0.384); lit = vec3(0.518, 0.522, 0.494); shad = vec3(0.275, 0.278, 0.259);
     } else {
       base = uAccentBase; lit = uAccentLit; shad = uAccentShad;
     }
@@ -998,7 +1366,7 @@ vec3 shadeHit(vec3 pLocal, vec3 nLocal, vec3 nCam, vec3 rdCam, vec3 rdLocal, int
 
     float ndv = clamp(-dot(nCam, rdCam), 0.0, 1.0);
     float rim = pow(1.0 - ndv, 2.8) * smoothstep(-0.2, 0.7, nCam.y);
-    c = mix(c, lit, rim * (isGlossyBead ? 0.50 : ((uPaopao == 0) ? 0.28 : 0.22)));
+    c = mix(c, lit, rim * (isGlossyBead ? 0.50 : ((${material === 'ink'}) ? 0.28 : 0.22)));
 
     if (isGlossyBead) {
       vec3 halfV = normalize(uLightDirLocal - rdLocal);
@@ -1009,8 +1377,8 @@ vec3 shadeHit(vec3 pLocal, vec3 nLocal, vec3 nCam, vec3 rdCam, vec3 rdLocal, int
   }
   c = mix(c, base, keepUnshaded);
 
-  if (mat == 8 && uPaopao != 0 && uPaopao != 4) {
-    c = mix(c, uOutlineCol, (1.0 - smoothstep(0.0, max(0.010, aaWorld * 1.15), aux)) * ((uPaopao == 3) ? 0.78 : 0.62));
+  if (mat == 8 && ${ornament.kind !== 'knot'} && ${ornament.kind !== 'gourd'} && ${ornament.kind !== 'stones'}) {
+    c = mix(c, uOutlineCol, (1.0 - smoothstep(0.0, max(0.010, aaWorld * 1.15), aux)) * ((${ornament.kind === 'double'}) ? 0.78 : 0.62));
   }
 
   float seamW = max(0.011, aaWorld * 1.25);
@@ -1039,7 +1407,8 @@ vec4 evalTrail(vec2 cp) {
   float aa = uInvPxPerUnit * 1.4;
   float fxPhase = uFxExtra.x;
 
-  if (uPaopao == 0) {
+${fx.trail === 'ink' ? `
+  {
     if (lx < -0.10 || lx > 1.05 * L + 0.08 || abs(ly) > 0.48) return vec4(0.0);
     float ph = fxPhase * 15.0;
     float w1 = 0.055 * sin(lx * 7.5 - ph);
@@ -1066,7 +1435,9 @@ vec4 evalTrail(vec2 cp) {
     c = mix(c, vec3(0.965, 0.831, 0.400), (1.0 - smoothstep(-aa, aa, dGold)) * invO * 0.95);
     return vec4(c, outA * vis * 0.94);
   }
-  if (uPaopao == 2) {
+` : ''}
+${fx.trail === 'sparks' ? `
+  {
     if (lx < -0.14 || lx > 1.04 * L + 0.08 || abs(ly) > 0.52) return vec4(0.0);
     float ph = fxPhase * 19.0;
     float s1 = sin(ph), c1 = cos(ph * 0.85);
@@ -1109,7 +1480,9 @@ vec4 evalTrail(vec2 cp) {
     c = mix(c, vec3(1.00, 0.98, 0.78), (1.0 - smoothstep(-aa, aa, dHot)) * invO);
     return vec4(c, outA * vis);
   }
-  if (uPaopao == 3) {
+` : ''}
+${fx.trail === 'blossom' ? `
+  {
     if (lx < -0.10 || lx > 1.06 * L + 0.08 || abs(ly) > 0.48) return vec4(0.0);
     float ph = fxPhase * 17.5;
     float w1 = 0.056 * sin(lx * 8.2 - ph);
@@ -1139,7 +1512,9 @@ vec4 evalTrail(vec2 cp) {
     c = mix(c, vec3(0.973, 0.882, 0.306), (1.0 - smoothstep(-aa, aa, dSparks)) * invO * 0.96);
     return vec4(c, outA * vis * 0.95);
   }
-  if (uPaopao == 4) {
+` : ''}
+${fx.trail === 'waves' ? `
+  {
     if (lx < -0.10 || lx > 1.06 * L + 0.08 || abs(ly) > 0.48) return vec4(0.0);
     float ph = fxPhase * 15.5;
     float w1 = 0.056 * sin(lx * 7.8 - ph);
@@ -1167,6 +1542,41 @@ vec4 evalTrail(vec2 cp) {
     c = mix(c, vec3(0.973, 0.847, 0.408), (1.0 - smoothstep(-aa, aa, dSparks)) * invO * 0.96);
     return vec4(c, outA * vis * 0.94);
   }
+` : ''}
+${fx.trail === 'stones' ? `
+  {
+    if (lx < -0.10 || lx > 1.06 * L + 0.08 || abs(ly) > 0.48) return vec4(0.0);
+    float ph = fxPhase * 15.0;
+    float w1 = 0.052 * sin(lx * 7.6 - ph);
+    float w2 = 0.030 * cos(lx * 11.2 - ph * 1.25);
+    float dInk = sdTaperedSeg2D(vec2(lx, ly - w1), vec2(0.0, 0.0), vec2(0.94 * L, 0.02 + w2), 0.172, 0.022);
+    float dPaper = sdTaperedSeg2D(vec2(lx, ly - w1 * 0.85), vec2(0.04, 0.040), vec2(0.80 * L, 0.05 + w2), 0.095, 0.015);
+    float dGold = sdTaperedSeg2D(vec2(lx, ly - w1 * 1.15), vec2(0.06, -0.044), vec2(0.70 * L, -0.035 - w2 * 0.65), 0.046, 0.008);
+    float dBlackStones = 1e5, dWhiteStones = 1e5;
+    for (int i = 0; i < 4; i++) {
+      float fi = float(i);
+      float u = fract(fxPhase * 2.1 + fi * 0.25);
+      float sx = mix(0.40, 0.96, u) * L;
+      float sy = ((mod(fi, 2.0) > 0.5) ? 0.22 : -0.20) + 0.048 * sin(u * TAU + fi * 1.7);
+      float sr = mix(0.052, 0.020, u);
+      float dd = length(vec2(lx - sx, ly - sy)) - sr;
+      if (mod(fi, 2.0) > 0.5) dWhiteStones = min(dWhiteStones, dd);
+      else dBlackStones = min(dBlackStones, dd);
+    }
+    float dAll = min(dInk, min(dBlackStones, dWhiteStones));
+    float stickPad = (uStickerBorder > 0.5) ? 0.028 : 0.012;
+    float outA = 1.0 - smoothstep(-aa, aa, dAll - stickPad);
+    if (outA <= 0.01) return vec4(0.0);
+    float invO = 1.0 / max(outA, 1e-4);
+    vec3 c = (uStickerBorder > 0.5) ? mix(uStickerCol, vec3(0.16, 0.16, 0.17), (1.0 - smoothstep(-aa, aa, dAll)) * invO) : vec3(0.16, 0.16, 0.17);
+    c = mix(c, uBodyLit, (1.0 - smoothstep(-aa, aa, dPaper)) * invO * 0.90);
+    c = mix(c, vec3(0.898, 0.710, 0.369), (1.0 - smoothstep(-aa, aa, dGold)) * invO * 0.96);
+    c = mix(c, uOutlineCol, (1.0 - smoothstep(-aa, aa, dWhiteStones - 0.012)) * invO * 0.85);
+    c = mix(c, vec3(0.953, 0.949, 0.933), (1.0 - smoothstep(-aa, aa, dWhiteStones)) * invO * 0.98);
+    c = mix(c, vec3(0.118, 0.122, 0.133), (1.0 - smoothstep(-aa, aa, dBlackStones)) * invO * 0.98);
+    return vec4(c, outA * vis * 0.94);
+  }
+` : ''}
   if (lx < 0.0 || lx > 0.98 * L || abs(ly) > 0.34) return vec4(0.0);
   float ty = ly - 0.055 * sin(lx * 7.5 - fxPhase * 14.0);
   if (abs(ty) > 0.23) return vec4(0.0);
@@ -1182,7 +1592,8 @@ vec4 evalPillowBg(vec2 cp) {
   float aa = uInvPxPerUnit * 1.4;
   vec2 p = vec2((cp.x - uPillow.x) * uPillow.z, cp.y - uPillow.y);
   float env = clamp(uFxVals.x, 0.0, 1.0);
-  if (uPaopao == 0) {
+${fx.sleep === 'scroll' ? `
+  {
     if (abs(p.x) >= 1.25 || abs(p.y) >= 0.68) return vec4(0.0);
     float sx0 = p.x * 0.978 - p.y * 0.208;
     float sy = p.x * 0.208 + p.y * 0.978;
@@ -1250,8 +1661,10 @@ vec4 evalPillowBg(vec2 cp) {
     }
     return vec4(c, stickA);
   }
+` : ''}
   if (abs(p.x) >= 0.56 || abs(p.y) >= 0.46) return vec4(0.0);
-  if (uPaopao == 3) {
+${fx.sleep === 'flower' ? `
+  {
 
     vec2 q = vec2(p.x - 0.06, p.y + 0.02);
     float dMid  = (length(vec2(q.x / 0.125, q.y / 0.172)) - 1.0) * 0.125;
@@ -1291,7 +1704,9 @@ vec4 evalPillowBg(vec2 cp) {
     }
     return vec4(c, stickA);
   }
-  if (uPaopao == 1) {
+` : ''}
+${fx.sleep === 'cushion' ? `
+  {
 
     vec2 q = vec2(p.x - 0.04, p.y + 0.02);
     float dStalk = min(
@@ -1362,7 +1777,9 @@ vec4 evalPillowBg(vec2 cp) {
     }
     return vec4(c, stickA);
   }
-  if (uPaopao == 4) {
+` : ''}
+${fx.sleep === 'jar' ? `
+  {
     vec2 q = vec2(p.x - 0.05, p.y + 0.02);
     float dBelly = (length(vec2(q.x / 0.175, (q.y + 0.03) / 0.160)) - 1.0) * 0.160;
     float dNeck = sdTaperedSeg2D(q, vec2(0.0, 0.10), vec2(0.0, 0.195), 0.095, 0.078);
@@ -1407,6 +1824,52 @@ vec4 evalPillowBg(vec2 cp) {
     }
     return vec4(c, stickA);
   }
+` : ''}
+${fx.sleep === 'board' ? `
+  {
+    vec2 q0 = vec2(p.x - 0.04, p.y + 0.02);
+    vec2 q = vec2(q0.x * 0.966 - q0.y * 0.259, (q0.x * 0.259 + q0.y * 0.966) * 1.18);
+    vec2 bd = abs(q) - vec2(0.245, 0.200);
+    float dBoard = length(max(bd, 0.0)) + min(max(bd.x, bd.y), 0.0) - 0.024;
+    float stickA = (1.0 - smoothstep(-aa, aa, dBoard - 0.038)) * env;
+    if (stickA <= 0.01) return vec4(0.0);
+    float invS = 1.0 / max(stickA, 1e-4);
+    vec3 c = mix(uStickerCol, uOutlineCol, (1.0 - smoothstep(-aa, aa, dBoard - 0.016)) * env * invS);
+
+    float boardA = (1.0 - smoothstep(-aa, aa, dBoard)) * env;
+    if (boardA > 0.005) {
+      vec3 bCol = mix(vec3(0.74, 0.54, 0.30), vec3(0.92, 0.76, 0.48), smoothstep(-0.20, 0.20, q.y));
+      float gx = abs(q.x) - 0.180, gy = abs(q.y) - 0.144;
+      if (gx < 0.012 && gy < 0.012) {
+        float lineX = abs(mod(q.x + 0.180, 0.090) - 0.045);
+        float lineY = abs(mod(q.y + 0.144, 0.072) - 0.036);
+        float dLine = min(abs(lineX - 0.045), abs(lineY - 0.036));
+        float gridA = (1.0 - smoothstep(0.003, 0.011, dLine)) * (1.0 - smoothstep(0.0, 0.010, max(gx, gy)));
+        bCol = mix(bCol, vec3(0.22, 0.16, 0.10), gridA * 0.72);
+      }
+      for (int i = 0; i < 5; i++) {
+        vec2 sc = (i == 0) ? vec2(-0.090, 0.072) : (i == 1) ? vec2(0.0, 0.0) : (i == 2) ? vec2(0.090, 0.072) : (i == 3) ? vec2(0.0, -0.072) : vec2(-0.090, -0.072);
+        bool isW = (i == 1 || i == 2 || i == 4);
+        vec2 st = q - sc;
+        float ds = length(st) - 0.042;
+        float rimA = 1.0 - smoothstep(-aa, aa, ds - 0.009);
+        float fillA = 1.0 - smoothstep(-aa, aa, ds);
+        if (rimA > 0.005) {
+          bCol = mix(bCol, uOutlineCol, rimA * 0.85);
+          if (fillA > 0.005) {
+            float hi = 1.0 - smoothstep(0.0, 0.022, length(st + vec2(0.012, -0.014)));
+            vec3 sCol = isW
+              ? mix(vec3(0.82, 0.81, 0.77), vec3(1.0, 1.0, 0.99), clamp(0.45 + hi * 0.65, 0.0, 1.0))
+              : mix(vec3(0.11, 0.12, 0.14), vec3(0.58, 0.60, 0.64), hi * 0.85);
+            bCol = mix(bCol, sCol, fillA);
+          }
+        }
+      }
+      c = mix(c, bCol, boardA * invS);
+    }
+    return vec4(c, stickA);
+  }
+` : ''}
   float dPod = smin(
     sdTaperedSeg2D(p, vec2(-0.25, -0.05), vec2(-0.01, -0.06), 0.054, 0.138),
     sdTaperedSeg2D(p, vec2(-0.01, -0.06), vec2( 0.16,  0.01), 0.138, 0.148),
@@ -1431,39 +1894,124 @@ vec4 evalPillowBg(vec2 cp) {
   return vec4(c, stickA);
 }
 
+float sdWangGaoMeZiText(vec2 p) {
+  const float s = 0.135;
+  const float r = 0.095;
+  float d = 1e5;
+
+  if (abs(p.x + 0.32) < 0.19) {
+    vec2 g = vec2(p.x + 0.32, p.y) / s;
+    float dg = min(
+      min(sdSeg2D(g, vec2(-0.90, 0.42), vec2(-0.34, 0.42)),
+          sdSeg2D(g, vec2(-0.60, 0.88), vec2(-0.60, -0.82))),
+      min(sdSeg2D(g, vec2(-0.60, -0.82), vec2(-0.80, -0.68)),
+          sdSeg2D(g, vec2(-0.92, -0.10), vec2(-0.32, 0.16)))
+    );
+    dg = min(dg, min(
+      sdSeg2D(g, vec2(0.34, 0.92), vec2(0.42, 0.72)),
+      sdSeg2D(g, vec2(-0.14, 0.64), vec2(0.92, 0.64))
+    ));
+    dg = min(dg, abs(sdBox2D(g - vec2(0.39, 0.30), vec2(0.30, 0.14), 0.0)));
+    dg = min(dg, min(
+      min(sdSeg2D(g, vec2(-0.08, -0.06), vec2(0.86, -0.06)),
+          sdSeg2D(g, vec2(-0.08, -0.06), vec2(-0.08, -0.84))),
+      min(sdSeg2D(g, vec2(0.86, -0.06), vec2(0.86, -0.84)),
+          sdSeg2D(g, vec2(0.86, -0.84), vec2(0.68, -0.74)))
+    ));
+    dg = min(dg, abs(sdBox2D(g - vec2(0.39, -0.45), vec2(0.21, 0.16), 0.0)));
+    d = min(d, (dg - r) * s);
+  }
+
+  if (abs(p.x - 0.02) < 0.17) {
+    vec2 g = vec2(p.x - 0.02, p.y) / s;
+    float dm = min(
+      min(sdSeg2D(g, vec2(0.05, 0.86), vec2(-0.52, 0.12)),
+          sdSeg2D(g, vec2(0.26, 0.32), vec2(-0.54, -0.66))),
+      min(sdSeg2D(g, vec2(-0.54, -0.66), vec2(0.58, -0.54)),
+          sdSeg2D(g, vec2(0.34, -0.18), vec2(0.68, -0.78)))
+    );
+    d = min(d, (dm - r) * s);
+  }
+
+  if (abs(p.x - 0.34) < 0.17) {
+    vec2 g = vec2(p.x - 0.34, p.y) / s;
+    float dz = min(
+      min(sdSeg2D(g, vec2(-0.56, 0.72), vec2(0.52, 0.72)),
+          sdSeg2D(g, vec2(0.52, 0.72), vec2(0.02, 0.24))),
+      min(min(sdSeg2D(g, vec2(0.02, 0.24), vec2(0.02, -0.78)),
+              sdSeg2D(g, vec2(0.02, -0.78), vec2(-0.28, -0.62))),
+          sdSeg2D(g, vec2(-0.78, -0.02), vec2(0.78, -0.02)))
+    );
+    d = min(d, (dz - r) * s);
+  }
+
+  return d;
+}
+
 vec4 evalFgFx(vec2 cp) {
   float aa = uInvPxPerUnit * 1.4;
   float fxPhase = uFxExtra.x;
 
   if (uFxVals.z > 0.05) {
-    vec2 p = cp - vec2(0.0, 1.24 + uBounceY);
-    if (abs(p.x) < 0.64 && abs(p.y) < 0.34) {
+${fx.shock === 'stones' ? `
+    {
       float env = uFxVals.z;
-      vec2 er = vec2(0.43, 0.125);
-      float k0 = length(p / er);
-      float k1 = length(p / (er * er));
-      float dRing = abs(k0 * (k0 - 1.0) / max(k1, 1e-4)) - 0.012;
-      float dStars = 1e5;
-      float spin = fxPhase * 5.2;
-      for (int i = 0; i < 3; i++) {
-        float a = spin + float(i) * (TAU / 3.0);
-        vec2 sp = abs(p - vec2(er.x * cos(a), er.y * sin(a)));
-        float sz = mix(0.068, 0.112, 0.5 - 0.5 * sin(a));
-        float ds = min((sp.x + sp.y - sz) * 0.707, min(max(sp.x - sz * 0.28, sp.y - sz), max(sp.y - sz * 0.28, sp.x - sz)));
-        dStars = min(dStars, ds);
-      }
-      float dAll = min(dRing, dStars);
-      float outerA = (1.0 - smoothstep(-aa, aa, dAll - 0.030)) * env;
-      if (outerA > 0.01) {
-        float invO = 1.0 / max(outerA, 1e-4);
-        vec3 c = mix(uStickerCol, uOutlineCol, (1.0 - smoothstep(-aa, aa, dAll - 0.013)) * env * invO);
-        vec3 ringCol = (uPaopao == 0 || uPaopao == 4) ? uAccentLit : ((uPaopao == 3) ? vec3(0.522, 0.863, 0.957) : vec3(1.0, 0.88, 0.36));
-        vec3 starCol = (uPaopao == 0 || uPaopao == 4) ? vec3(0.973, 0.847, 0.416) : ((uPaopao == 3) ? vec3(1.0, 0.957, 0.549) : vec3(1.0, 0.88, 0.30));
-        c = mix(c, ringCol, (1.0 - smoothstep(-aa, aa, dRing)) * env * invO * 0.90);
-        c = mix(c, starCol, (1.0 - smoothstep(-aa, aa, dStars)) * env * invO);
-        return vec4(c, outerA);
+      float wob = 0.022 * sin(fxPhase * 8.5) * env;
+      float sc = mix(0.86, 1.0, smoothstep(0.0, 0.22, env));
+      vec2 bp = (cp - vec2(0.04 + wob * 0.5, 1.46 + uBounceY + wob)) / sc;
+      if (abs(bp.x) < 0.70 && abs(bp.y) < 0.46) {
+        float dBox = sdBox2D(bp, vec2(0.56, 0.22), 0.11);
+        float dTail = sdTriangle2D(bp, vec2(-0.14, -0.18), vec2(0.04, -0.18), vec2(-0.09, -0.35));
+        float dBub = smin(dBox, dTail, 0.020) * sc;
+        float outerA = (1.0 - smoothstep(-aa, aa, dBub - 0.032)) * env;
+        if (outerA > 0.01) {
+          float invO = 1.0 / max(outerA, 1e-4);
+          float inkA = (1.0 - smoothstep(-aa, aa, dBub - 0.015)) * env;
+          float fillA = (1.0 - smoothstep(-aa, aa, dBub)) * env;
+          vec3 c = mix(uStickerCol, uOutlineCol, inkA * invO);
+          if (fillA > 0.005) {
+            vec3 bCol = mix(vec3(0.965, 0.955, 0.925), vec3(0.996, 0.992, 0.978), smoothstep(-0.20, 0.20, bp.y));
+            float dText = sdWangGaoMeZiText(bp) * sc;
+            float textA = 1.0 - smoothstep(-aa * 0.85, aa * 0.85, dText);
+            bCol = mix(bCol, uInkCol, textA);
+            c = mix(c, bCol, fillA * invO);
+          }
+          return vec4(c, outerA);
+        }
       }
     }
+` : `
+    {
+      vec2 p = cp - vec2(0.0, 1.24 + uBounceY);
+      if (abs(p.x) < 0.64 && abs(p.y) < 0.34) {
+        float env = uFxVals.z;
+        vec2 er = vec2(0.43, 0.125);
+        float k0 = length(p / er);
+        float k1 = length(p / (er * er));
+        float dRing = abs(k0 * (k0 - 1.0) / max(k1, 1e-4)) - 0.012;
+        float dStars = 1e5;
+        float spin = fxPhase * 5.2;
+        for (int i = 0; i < 3; i++) {
+          float a = spin + float(i) * (TAU / 3.0);
+          vec2 sp = abs(p - vec2(er.x * cos(a), er.y * sin(a)));
+          float sz = mix(0.068, 0.112, 0.5 - 0.5 * sin(a));
+          float ds = min((sp.x + sp.y - sz) * 0.707, min(max(sp.x - sz * 0.28, sp.y - sz), max(sp.y - sz * 0.28, sp.x - sz)));
+          dStars = min(dStars, ds);
+        }
+        float dAll = min(dRing, dStars);
+        float outerA = (1.0 - smoothstep(-aa, aa, dAll - 0.030)) * env;
+        if (outerA > 0.01) {
+          float invO = 1.0 / max(outerA, 1e-4);
+          vec3 c = mix(uStickerCol, uOutlineCol, (1.0 - smoothstep(-aa, aa, dAll - 0.013)) * env * invO);
+          vec3 ringCol = (${fx.shock === 'aqua'} || ${fx.shock === 'sky'}) ? uAccentLit : ((${fx.shock === 'ice'}) ? vec3(0.522, 0.863, 0.957) : vec3(1.0, 0.88, 0.36));
+          vec3 starCol = (${fx.shock === 'aqua'} || ${fx.shock === 'sky'}) ? vec3(0.973, 0.847, 0.416) : ((${fx.shock === 'ice'}) ? vec3(1.0, 0.957, 0.549) : vec3(1.0, 0.88, 0.30));
+          c = mix(c, ringCol, (1.0 - smoothstep(-aa, aa, dRing)) * env * invO * 0.90);
+          c = mix(c, starCol, (1.0 - smoothstep(-aa, aa, dStars)) * env * invO);
+          return vec4(c, outerA);
+        }
+      }
+    }
+`}
   }
 
   if (uFxVals.y > 0.05) {
@@ -1472,7 +2020,8 @@ vec4 evalFgFx(vec2 cp) {
       float ph = fract(fxPhase * 0.75 + fi * 0.5);
       float env = sin(ph * PI) * uFxVals.y;
       if (env <= 0.01) continue;
-      if (uPaopao == 0) {
+${fx.happy === 'ink' ? `
+      {
         vec2 hc = vec2(((i == 0) ? 0.84 : -0.78) + 0.05 * sin(ph * TAU), 1.26 + ph * 0.40);
         float hs = mix(0.160, 0.265, sin(ph * PI));
         vec2 dp = cp - hc;
@@ -1567,7 +2116,9 @@ vec4 evalFgFx(vec2 cp) {
           }
           return vec4(c, outA);
         }
-      } else if (uPaopao == 3) {
+      }
+` : fx.happy === 'petals' ? `
+      {
         vec2 hc = vec2(((i == 0) ? 0.76 : -0.72) + 0.06 * sin(ph * TAU), 1.22 + ph * 0.42);
         float hs = mix(0.125, 0.208, sin(ph * PI));
         vec2 dp = cp - hc;
@@ -1617,7 +2168,9 @@ vec4 evalFgFx(vec2 cp) {
           }
           return vec4(c, outA);
         }
-      } else if (uPaopao == 2) {
+      }
+` : fx.happy === 'fire' ? `
+      {
         vec2 hc = vec2(((i == 0) ? 0.66 : -0.62) + 0.08 * sin(ph * TAU), 1.14 + ph * 0.46);
         float hs = mix(0.078, 0.132, sin(ph * PI));
         vec2 p = (cp - hc) / max(hs, 0.01);
@@ -1631,7 +2184,9 @@ vec4 evalFgFx(vec2 cp) {
           c = mix(c, vec3(0.99, 0.88, 0.41), (1.0 - smoothstep(-aa, aa, dCore)) * env * invO);
           return vec4(c, outA);
         }
-      } else if (uPaopao == 4) {
+      }
+` : fx.happy === 'waves' ? `
+      {
         vec2 hc = vec2(((i == 0) ? 0.72 : -0.68) + 0.07 * sin(ph * TAU), 1.20 + ph * 0.42);
         float hs = mix(0.115, 0.185, sin(ph * PI));
         vec2 dp = cp - hc;
@@ -1658,7 +2213,40 @@ vec4 evalFgFx(vec2 cp) {
           }
           return vec4(c, outA);
         }
-      } else {
+      }
+` : fx.happy === 'stones' ? `
+      {
+        vec2 hc = vec2(((i == 0) ? 0.80 : -0.72) + 0.06 * sin(ph * TAU), 1.24 + ph * 0.42);
+        float hs = mix(0.110, 0.175, sin(ph * PI));
+        vec2 dp = cp - hc;
+        if (abs(dp.x) > hs * 1.25 + 0.05 || abs(dp.y) > hs * 1.25 + 0.05) continue;
+        vec2 p = dp / max(hs, 0.01);
+        float dStone = (length(vec2(p.x / 0.78, p.y / 0.68)) - 1.0) * 0.68;
+        vec2 sp = abs(p - vec2((i == 0) ? 0.56 : -0.56, 0.52));
+        float sz = 0.28;
+        float dStar = min((sp.x + sp.y - sz) * 0.707, min(max(sp.x - sz * 0.26, sp.y - sz), max(sp.y - sz * 0.26, sp.x - sz)));
+        float dAll = min(dStone, dStar) * hs;
+        float outA = (1.0 - smoothstep(-aa, aa, dAll - 0.028)) * env;
+        if (outA > 0.01) {
+          float invO = 1.0 / max(outA, 1e-4);
+          vec3 c = mix(uStickerCol, uOutlineCol, (1.0 - smoothstep(-aa, aa, dAll - 0.013)) * env * invO);
+          float stoneA = (1.0 - smoothstep(-aa, aa, dStone * hs)) * env;
+          if (stoneA > 0.005) {
+            float hi = 1.0 - smoothstep(0.0, 0.48, length(p + vec2(0.24, -0.24)));
+            vec3 sCol = (i == 0)
+              ? mix(vec3(0.11, 0.12, 0.14), vec3(0.58, 0.60, 0.64), hi * 0.88)
+              : mix(vec3(0.82, 0.80, 0.76), vec3(1.0, 1.0, 0.99), clamp(0.45 + hi * 0.65, 0.0, 1.0));
+            c = mix(c, sCol, stoneA * invO);
+          }
+          float starA = (1.0 - smoothstep(-aa, aa, dStar * hs)) * env;
+          if (starA > 0.005) {
+            c = mix(c, vec3(0.898, 0.710, 0.369), starA * invO);
+          }
+          return vec4(c, outA);
+        }
+      }
+` : `
+      {
         vec2 hc = vec2(((i == 0) ? 0.66 : -0.62) + 0.08 * sin(ph * TAU), 1.14 + ph * 0.46);
         float hs = mix(0.06, 0.11, sin(ph * PI));
         vec2 p = vec2(abs(cp.x - hc.x), cp.y - hc.y) / max(hs, 0.01);
@@ -1674,6 +2262,7 @@ vec4 evalFgFx(vec2 cp) {
           return vec4(mix(uStickerCol, vec3(0.94, 0.48, 0.55), (1.0 - smoothstep(-aa, aa, dHeart)) * env / max(outA, 1e-4)), outA);
         }
       }
+`}
     }
   }
 
@@ -1686,7 +2275,7 @@ vec4 evalFgFx(vec2 cp) {
       float env = sin(ph * PI) * uFxVals.x;
       float outA = (1.0 - smoothstep(-aa, aa, dz - 0.026)) * env;
       if (outA > 0.01) {
-        vec3 zCol = (uPaopao == 0) ? vec3(0.10, 0.58, 0.66) : ((uPaopao == 2) ? vec3(0.78, 0.23, 0.18) : ((uPaopao == 3) ? vec3(0.38, 0.54, 0.84) : ((uPaopao == 4) ? vec3(0.36, 0.65, 0.92) : vec3(0.23, 0.33, 0.72))));
+        vec3 zCol = vec3(${fx.zzz.map(scalar).join(', ')});
         return vec4(mix(uStickerCol, zCol, (1.0 - smoothstep(-aa, aa, dz)) * env / max(outA, 1e-4)), outA);
       }
     }
@@ -1698,7 +2287,7 @@ vec4 evalFgFx(vec2 cp) {
     float d = min((sp.x + sp.y - sz) * 0.707, min(max(sp.x - sz * 0.28, sp.y - sz), max(sp.y - sz * 0.28, sp.x - sz)));
     float outA = (1.0 - smoothstep(-aa, aa, d - 0.025)) * uFxVals.w;
     if (outA > 0.01) {
-      vec3 spCol = (uPaopao == 0) ? uAccentLit : ((uPaopao == 2) ? vec3(0.99, 0.88, 0.41) : ((uPaopao == 3) ? vec3(1.000, 0.957, 0.549) : ((uPaopao == 4) ? vec3(0.973, 0.847, 0.408) : vec3(0.969, 0.902, 0.408))));
+      vec3 spCol = (${fx.happy === 'ink'}) ? uAccentLit : ((${fx.happy === 'fire'}) ? vec3(0.99, 0.88, 0.41) : ((${fx.happy === 'petals'}) ? vec3(1.000, 0.957, 0.549) : ((${fx.happy === 'waves'}) ? vec3(0.973, 0.847, 0.408) : ((${fx.happy === 'stones'}) ? vec3(0.898, 0.710, 0.369) : vec3(0.969, 0.902, 0.408)))));
       return vec4(mix(uStickerCol, spCol, (1.0 - smoothstep(-aa, aa, d)) * uFxVals.w / max(outA, 1e-4)), outA);
     }
   }
@@ -1717,7 +2306,7 @@ vec4 evalFgFx(vec2 cp) {
           bestA = sa;
           float ph = fract((fk / 8.0) - uFxExtra.z + 2.0);
           float bright = 0.25 + 0.75 * pow(1.0 - ph, 1.5);
-          bestCol = (uPaopao == 0) ? mix(vec3(0.2, 0.25, 0.28), uAccentLit, bright) : vec3(bright);
+          bestCol = (${fx.happy === 'ink'}) ? mix(vec3(0.2, 0.25, 0.28), uAccentLit, bright) : vec3(bright);
         }
       }
       if (bestA > 0.01) return vec4(bestCol, bestA);
@@ -1897,16 +2486,12 @@ void main() {
   }
 }
 `;
+}
 
 function compileShader(gl, type, src) {
   const s = gl.createShader(type);
   gl.shaderSource(s, src);
   gl.compileShader(s);
-  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-    const info = gl.getShaderInfoLog(s);
-    gl.deleteShader(s);
-    throw new Error('Shader compile failed: ' + info);
-  }
   return s;
 }
 
@@ -1938,11 +2523,11 @@ function writeCapsB(out, caps, count) {
 }
 
 export class PaopaoWebGLRenderer {
-  constructor() {
+  constructor(target = null) {
     this.canvas = null;
     this.gl = null;
-    this.prog = null;
-    this.u = {};
+    this.programs = new Map();
+    this.target = target;
     this.available = false;
 
     this._m3 = new Float32Array(9);
@@ -1960,55 +2545,86 @@ export class PaopaoWebGLRenderer {
   }
 
   _init(restoredCanvas = null) {
-    if (typeof document === 'undefined') return;
+    if (this.disposed || (!this.target && typeof document === 'undefined')) return;
     try {
-      const canvas = restoredCanvas || document.createElement('canvas');
-      canvas.width = 256;
-      canvas.height = 256;
+      const canvas = restoredCanvas || this.target || document.createElement('canvas');
+      canvas.width = canvas.height = 1;
       const gl = canvas.getContext('webgl', {
         alpha: true,
         premultipliedAlpha: true,
         antialias: false,
         depth: false,
         stencil: false,
-        preserveDrawingBuffer: true,
+        preserveDrawingBuffer: !this.target,
       });
       if (!gl) return;
-      if (globalThis.window?.__TAURI__ && /Windows/i.test(globalThis.navigator?.userAgent)
-          && !supportsDesktopShader(gl)) {
+      if (globalThis.window?.__TAURI__ && !supportsDesktopShader(gl)
+          && (/Windows/i.test(globalThis.navigator?.userAgent) || gl.getExtension('WEBGL_debug_renderer_info'))) {
         gl.getExtension('WEBGL_lose_context')?.loseContext();
         return;
       }
       if (!restoredCanvas) {
         canvas.addEventListener('webglcontextlost', event => {
           event.preventDefault(); // Allow WebView2 to restore the context.
+          this.programs.clear();
           this.available = false;
         });
         // All programs, buffers and uniform locations are invalid after a reset.
         canvas.addEventListener('webglcontextrestored', () => this._init(canvas));
       }
 
-      const vs = compileShader(gl, gl.VERTEX_SHADER, VERT_SRC);
-      const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
-      const prog = gl.createProgram();
-      gl.attachShader(prog, vs);
-      gl.attachShader(prog, fs);
-      gl.linkProgram(prog);
-      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-        throw new Error('Program link failed: ' + gl.getProgramInfoLog(prog));
-      }
-
+      this.parallel = gl.getExtension('KHR_parallel_shader_compile');
       const buf = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-      const loc = gl.getAttribLocation(prog, 'aPos');
-      gl.enableVertexAttribArray(loc);
-      gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      this.canvas = canvas;
+      this.gl = gl;
+      this.available = true;
+    } catch (err) {
+      console.warn('[PaopaoWebGLRenderer] falling back to CPU SDF:', err);
+      this.available = false;
+    }
+  }
 
-      gl.useProgram(prog);
+  dispose() {
+    this.disposed = true;
+    this.available = false;
+    this.programs.clear();
+    this.gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+
+  isPending(index) {
+    const entry = this.programs.get(index);
+    return !!entry && !entry.u;
+  }
+
+  programFor(index) {
+    if (!this.available) return null;
+    const gl = this.gl;
+    let entry = this.programs.get(index);
+    if (entry?.u || entry === null) return entry;
+    try {
+      if (!entry) {
+        const prog = gl.createProgram();
+        entry = { prog };
+        this.programs.set(index, entry);
+        const vs = compileShader(gl, gl.VERTEX_SHADER, VERT_SRC);
+        const fs = compileShader(gl, gl.FRAGMENT_SHADER, fragmentSource(getPaopao(PAOPAO_LIST[index])));
+        gl.attachShader(prog, vs);
+        gl.attachShader(prog, fs);
+        gl.deleteShader(vs);
+        gl.deleteShader(fs);
+        gl.bindAttribLocation(prog, 0, 'aPos');
+        gl.linkProgram(prog);
+      }
+      const { prog } = entry;
+      if (this.parallel && !gl.getProgramParameter(prog, this.parallel.COMPLETION_STATUS_KHR)) return null;
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
       const names = [
-        'uResolution', 'uCenter', 'uPxPerUnit', 'uInvPxPerUnit', 'uPaopao', 'uExpr', 'uEyeOpen', 'uLook',
-        'uBlush', 'uBounceY', 'uLongAmt', 'uMasterAlpha', 'uOutlineScale', 'uStickerBorder',
+        'uResolution', 'uCenter', 'uPxPerUnit', 'uInvPxPerUnit', 'uExpr', 'uEyeOpen', 'uLook',
+        'uBlush', 'uBounceY', 'uLongAmt', 'uSpineBend', 'uMasterAlpha', 'uOutlineScale', 'uStickerBorder',
         'uGroundShadow', 'uShadowPlane', 'uShadowShape', 'uEnableFx', 'uLit', 'uInkPx', 'uStickerPx', 'uReachWorld',
         'uLocalToCam', 'uCamToLocal', 'uCamDist', 'uCamOriginLocal', 'uCamOriginQ',
         'uRootOffsetCam', 'uRayDirLocal', 'uLightDirLocal',
@@ -2024,15 +2640,14 @@ export class PaopaoWebGLRenderer {
         'uOutlineCol', 'uInkCol', 'uStickerCol', 'uUseCustomBody', 'uUseCustomAccent',
         'uUseCustomEye', 'uBgOpaque', 'uBgColor',
       ];
-      for (const n of names) this.u[n] = gl.getUniformLocation(prog, n);
-
-      this.canvas = canvas;
-      this.gl = gl;
-      this.prog = prog;
-      this.available = true;
-    } catch (err) {
-      console.warn('[PaopaoWebGLRenderer] falling back to CPU SDF:', err);
-      this.available = false;
+      entry.u = {};
+      for (const n of names) entry.u[n] = gl.getUniformLocation(prog, n);
+      return entry;
+    } catch (error) {
+      if (entry?.prog) gl.deleteProgram(entry.prog);
+      this.programs.set(index, null);
+      console.warn('Paopao shader failed', index, error);
+      return null;
     }
   }
 
@@ -2040,25 +2655,27 @@ export class PaopaoWebGLRenderer {
     if (!this.available) return null;
     const f = preparePaopaoFrame(pose, opts);
     const gl = this.gl;
-    const u = this.u;
+    const entry = this.programFor(f.paopaoIdx);
+    if (!entry) return null;
+    const { u, prog } = entry;
     if (this.canvas.width !== f.width || this.canvas.height !== f.height) {
       this.canvas.width = f.width;
       this.canvas.height = f.height;
     }
     gl.viewport(0, 0, f.width, f.height);
-    gl.useProgram(this.prog);
+    gl.useProgram(prog);
 
     gl.uniform2f(u.uResolution, f.width, f.height);
     gl.uniform2f(u.uCenter, f.centerX, f.centerY);
     gl.uniform1f(u.uPxPerUnit, f.pxPerUnit);
     gl.uniform1f(u.uInvPxPerUnit, f.invPxPerUnit);
-    gl.uniform1i(u.uPaopao, f.paopaoIdx);
     gl.uniform1i(u.uExpr, f.pose.expr | 0);
     gl.uniform1f(u.uEyeOpen, f.pose.eyeOpen);
     gl.uniform2f(u.uLook, f.pose.lookX || 0, f.pose.lookY || 0);
     gl.uniform1f(u.uBlush, f.pose.blush);
     gl.uniform1f(u.uBounceY, f.pose.bounceY);
     gl.uniform1f(u.uLongAmt, f.longAmt);
+    if (f.paopao.body.flexible) gl.uniform1f(u.uSpineBend, f.spineBend);
     gl.uniform1f(u.uMasterAlpha, f.masterAlpha);
     gl.uniform1f(u.uOutlineScale, f.outlineScale);
     gl.uniform1f(u.uStickerBorder, f.stickerBorder ? 1.0 : 0.0);
@@ -2154,23 +2771,16 @@ export class PaopaoWebGLRenderer {
     const bBase = f.customCoat ? f.customCoat.base : pal.bodyBase;
     const bLit  = f.customCoat ? f.customCoat.lit  : pal.bodyLit;
     const bShad = f.customCoat ? f.customCoat.shad : pal.bodyShad;
-    let aBase, aLit, aShad, aSwirl;
-    if (f.customAccent) {
-      aBase = f.customAccent.base; aLit = f.customAccent.lit; aShad = f.customAccent.shad; aSwirl = f.customAccent.shad;
-    } else if (f.isDusk || f.isLing) {
-      aBase = pal.accentBase; aLit = pal.accentLit; aShad = pal.accentShad; aSwirl = pal.accentSwirl;
-    } else if (f.isNian) {
-      aBase = pal.redBase; aLit = pal.redLit; aShad = pal.redShad; aSwirl = pal.tailSwirl;
-    } else if (f.isSi) {
-      aBase = pal.greenBase; aLit = pal.greenLit; aShad = pal.greenShad; aSwirl = pal.tailSwirl;
-    } else {
-      aBase = pal.hornBlue; aLit = pal.hornBLit; aShad = pal.hornBShad; aSwirl = pal.tailSwirl;
-    }
+    const keys = f.paopao.accentKeys;
+    const aBase = f.customAccent?.base ?? pal[keys[0]];
+    const aLit = f.customAccent?.lit ?? pal[keys[1]];
+    const aShad = f.customAccent?.shad ?? pal[keys[2]];
+    const aSwirl = f.customAccent?.shad ?? pal[keys[3]];
 
     const eyeTop = f.customEye || pal.eyeTop || pal.eyeFill;
     const eyeBot = f.customEye || pal.eyeBot || pal.eyeFill;
-    const browF = ((f.isDusk || f.isSi || f.isLing) && f.customAccent) ? f.customAccent.base : pal.browFill;
-    const browE = ((f.isDusk || f.isSi || f.isLing) && f.customAccent) ? f.customAccent.shad : pal.browEdge;
+    const browF = (f.paopao.coolAccent && f.customAccent) ? f.customAccent.base : pal.browFill;
+    const browE = (f.paopao.coolAccent && f.customAccent) ? f.customAccent.shad : pal.browEdge;
 
     gl.uniform3fv(u.uBodyBase, bBase);
     gl.uniform3fv(u.uBodyLit, bLit);

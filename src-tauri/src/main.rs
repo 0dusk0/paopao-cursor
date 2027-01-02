@@ -7,12 +7,17 @@ fn main() {
             paopao_cursor_lib::windows_cursor::own_arrow();
             return;
         }
-        // Select ANGLE before either WebView2 environment is created. The
-        // D3D11 compiler can take minutes to inline the SDF shader.
-        let key = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
-        let args = std::env::var(key).unwrap_or_default();
-        if !args.contains("--use-angle") {
-            std::env::set_var(key, format!("{args} --use-angle=vulkan"));
+        // ANGLE's D3D11 compiler can spend tens of seconds on the SDF shader.
+        // Select the backend before WebView2 starts, respecting explicit overrides.
+        let args = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+        if !args.contains("--use-angle") && !args.contains("--disable-gpu")
+            && !args.contains("--disable-vulkan") && !args.contains("--enable-features=")
+            && !args.contains("--disable-features=Vulkan")
+        {
+            std::env::set_var(
+                "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                format!("{args} --use-angle=vulkan --enable-features=Vulkan"),
+            );
         }
     }
     #[cfg(target_os = "linux")]
@@ -24,15 +29,7 @@ fn main() {
                 std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
             }
         }
-        if std::env::var_os("GDK_BACKEND").is_none()
-            && std::env::var_os("WAYLAND_DISPLAY").is_some()
-        {
-            if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-                std::env::set_var("GDK_BACKEND", "wayland");
-            } else if std::env::var_os("DISPLAY").is_some() {
-                std::env::set_var("GDK_BACKEND", "x11");
-            }
-        }
+        paopao_cursor_lib::configure_linux_backend();
     }
     paopao_cursor_lib::run();
 }

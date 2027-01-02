@@ -29,6 +29,7 @@ fs.chmodSync(path.join(portableDir, 'PaopaoCursor'), 0o755);
 fs.cpSync(path.join(ROOT, 'linux-bridge'), path.join(portableDir, 'linux-bridge'), { recursive: true });
 fs.copyFileSync(path.join(ROOT, 'README.md'), path.join(portableDir, 'README.md'));
 fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(portableDir, 'LICENSE'));
+fs.copyFileSync(path.join(ROOT, 'ASSETS_LICENSE.md'), path.join(portableDir, 'ASSETS_LICENSE.md'));
 
 const tarOut = path.join(DIST, 'PaopaoCursor-linux-x64-portable.tar.gz');
 execFileSync('tar', ['-czf', tarOut, '-C', staging, 'PaopaoCursor-linux-x64']);
@@ -63,6 +64,7 @@ Categories=Utility;
 
 fs.mkdirSync(path.join(pkgRoot, 'usr/share/licenses/paopao-cursor'), { recursive: true });
 fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(pkgRoot, 'usr/share/licenses/paopao-cursor/LICENSE'));
+fs.copyFileSync(path.join(ROOT, 'ASSETS_LICENSE.md'), path.join(pkgRoot, 'usr/share/licenses/paopao-cursor/ASSETS_LICENSE.md'));
 
 if (arch) {
   execFileSync('tar', ['-cf', path.join(staging, 'payload.tar'), '-C', pkgRoot, 'usr']);
@@ -73,7 +75,7 @@ pkgrel=1
 pkgdesc='Desktop cursor companion with a native Hyprland overlay'
 arch=('x86_64')
 url='https://github.com/0dusk0/paopao-cursor'
-license=('MIT')
+license=('GPL-3.0-only' 'custom:ASSETS_LICENSE')
 depends=('gtk3' 'webkit2gtk-4.1' 'gtk-layer-shell' 'dbus' 'libayatana-appindicator')
 options=('!strip' '!debug')
 source=('payload.tar')

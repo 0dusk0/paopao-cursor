@@ -47,6 +47,7 @@ export function restPose() {
     tailLift: 0,
     hornWiggle: 0,
 
+    spineBend: 0,
     charmSwingX: 0,
     charmSwingZ: 0,
     charmTwist: 0,
@@ -95,6 +96,7 @@ export function lerpPose(a, b, t) {
     tailWag: lerp(a.tailWag, b.tailWag, t),
     tailLift: lerp(a.tailLift, b.tailLift, t),
     hornWiggle: lerp(a.hornWiggle, b.hornWiggle, t),
+    spineBend: lerp(a.spineBend || 0, b.spineBend || 0, t),
     charmSwingX: lerp(a.charmSwingX || 0, b.charmSwingX || 0, t),
     charmSwingZ: lerp(a.charmSwingZ || 0, b.charmSwingZ || 0, t),
     charmTwist: lerp(a.charmTwist || 0, b.charmTwist || 0, t),
@@ -138,7 +140,7 @@ export function lerpPose(a, b, t) {
 const SCALAR_KEYS = [
   'swayYaw', 'pitch', 'roll', 'bounceY', 'walkGrounding', 'squashY', 'stretchXZ', 'stretchAmt',
   'tailWag', 'tailLift', 'hornWiggle',
-  'charmSwingX', 'charmSwingZ', 'charmTwist', 'beadJiggle',
+  'spineBend', 'charmSwingX', 'charmSwingZ', 'charmTwist', 'beadJiggle',
   'eyeOpen', 'lookX', 'lookY', 'blush',
   'fxZzz', 'fxHearts', 'fxShock', 'fxSpark', 'fxTrail', 'spinnerAlpha',
 ];
@@ -245,6 +247,7 @@ export class PoseInertializer {
     out.squashY = clamp(out.squashY, 0.65, 1.45);
     out.stretchXZ = clamp(out.stretchXZ, 0.70, 1.40);
     out.stretchAmt = clamp(out.stretchAmt, 0, 1);
+    out.spineBend = clamp(out.spineBend, -0.38, 0.38);
     out.charmSwingX = clamp(out.charmSwingX, -0.95, 0.95);
     out.charmSwingZ = clamp(out.charmSwingZ, -0.90, 1.05);
     out.charmTwist = clamp(out.charmTwist, -0.75, 0.75);
