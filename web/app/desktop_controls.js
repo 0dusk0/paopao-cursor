@@ -27,8 +27,10 @@ export function initDesktopControls(store, $) {
     $('#fullscreen-mode').value = cfg.fullscreenMode;
     if (!recording) key.textContent = cfg.hotkey === failedKey ? '注册失败' : cfg.hotkey;
     allow.disabled = !lastApp;
-    allow.textContent = cfg.fullscreenWhitelist.includes(lastApp) ? '取消放行' : '放行上次';
-    $('#last-app').textContent = lastApp || '暂无记录';
+    allow.checked = cfg.fullscreenWhitelist.includes(lastApp);
+    const app = $('#last-app');
+    app.textContent = lastApp ? '上次全屏的程序：' + lastApp : '还没有程序进入过全屏';
+    app.title = lastApp || '';
   }
   if (win) {
     store.listen('capture-status', ready => {
@@ -37,11 +39,11 @@ export function initDesktopControls(store, $) {
     store.listen('fullscreen-app', name => { lastApp = name; refresh(); });
     store.invoke('last_fullscreen_app').then(name => { lastApp ||= name; refresh(); }).catch(() => {});
   }
-  allow.onclick = () => {
+  allow.onchange = () => {
     if (!lastApp) return;
     const list = new Set(store.now.fullscreenWhitelist);
-    if (list.has(lastApp)) list.delete(lastApp);
-    else list.add(lastApp);
+    if (allow.checked) list.add(lastApp);
+    else list.delete(lastApp);
     store.set({ fullscreenWhitelist: [...list] });
   };
   store.listen('shortcut-error', () => { failedKey = store.now.hotkey; refresh(); });

@@ -682,13 +682,16 @@
             </div>
           </div>
           <label class="box-row">
-            <b>全屏隐藏</b>
-            <select id="fullscreen-mode" class="chip"><option value="all">全部全屏</option><option value="games">仅限游戏</option><option value="off">从不隐藏</option></select>
+            <b>何时隐藏泡泡</b>
+            <select id="fullscreen-mode" class="chip"><option value="all">任何程序全屏时</option><option value="games">仅游戏全屏时</option><option value="off">从不隐藏</option></select>
           </label>
-          <div class="box-row" hidden>
-            <small id="last-app" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></small>
-            <button class="chip" type="button" id="allow-fullscreen" title="放行上次全屏程序" disabled>放行上次</button>
-          </div>
+          <label class="box-row" hidden>
+            <span class="row-col" style="min-width:0">
+              <b>这个程序全屏时仍显示泡泡</b>
+              <small id="last-app" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></small>
+            </span>
+            <input class="switch" type="checkbox" id="allow-fullscreen" disabled>
+          </label>
           <label class="box-row" hidden>
             <b>截图隐身</b>
             <small id="capture-status" role="alert" hidden>系统未能切换截图保护</small>
