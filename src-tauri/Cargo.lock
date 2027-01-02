@@ -2074,7 +2074,7 @@ dependencies = [
 
 [[package]]
 name = "paopao-cursor"
-version = "1.0.9"
+version = "2.0.0"
 dependencies = [
  "cairo-rs",
  "gdk",

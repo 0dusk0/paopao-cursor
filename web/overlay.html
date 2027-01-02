@@ -20,13 +20,14 @@
         radial-gradient(circle at 80% 75%, rgba(230, 188, 66, 0.10), transparent 45%),
         #eaeaea !important;
     }
-    #paopao, .teammate, #mark {
+    #paopao, .teammate, #mark, #fx {
       position: fixed;
       left: 0;
       top: 0;
       pointer-events: none;
       will-change: transform, opacity;
     }
+    #fx { z-index: 50; }
     #mark { z-index: 100000; }
     #hud {
       position: fixed;
@@ -62,6 +63,7 @@
   </style>
 </head>
 <body>
+  <canvas id="fx"></canvas>
   <canvas id="paopao"></canvas>
   <canvas id="mark"></canvas>
   <div id="hud">

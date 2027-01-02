@@ -9,6 +9,11 @@ pub struct Desktop {
     active: Atom,
     state: Atom,
     fullscreen: Atom,
+    max_vert: Atom,
+    max_horz: Atom,
+    win_type: Atom,
+    normal_type: Atom,
+    frame_extents: Atom,
     can_hide: bool,
     hidden: bool,
     pub text: bool,
@@ -37,6 +42,11 @@ impl Desktop {
             active: atom(b"_NET_ACTIVE_WINDOW").unwrap_or_default(),
             state: atom(b"_NET_WM_STATE").unwrap_or_default(),
             fullscreen: atom(b"_NET_WM_STATE_FULLSCREEN").unwrap_or_default(),
+            max_vert: atom(b"_NET_WM_STATE_MAXIMIZED_VERT").unwrap_or_default(),
+            max_horz: atom(b"_NET_WM_STATE_MAXIMIZED_HORZ").unwrap_or_default(),
+            win_type: atom(b"_NET_WM_WINDOW_TYPE").unwrap_or_default(),
+            normal_type: atom(b"_NET_WM_WINDOW_TYPE_NORMAL").unwrap_or_default(),
+            frame_extents: atom(b"_NET_FRAME_EXTENTS").unwrap_or_default(),
             can_hide: version >= 4 && std::env::var_os("WAYLAND_DISPLAY").is_none(),
             hidden: false,
             text: false,
@@ -93,6 +103,63 @@ impl Desktop {
             .ok()?;
         let found = state.value32()?.any(|atom| atom == self.fullscreen);
         Some(found)
+    }
+
+    pub fn active_ledge(&self, conn: &impl Connection) -> Option<[f64; 4]> {
+        let active = conn
+            .get_property(false, self.root, self.active, AtomEnum::WINDOW, 0, 1)
+            .ok()?
+            .reply()
+            .ok()?
+            .value32()?
+            .next()?;
+        if active == 0 || active == self.root {
+            return None;
+        }
+        if let Some(state) = conn
+            .get_property(false, active, self.state, AtomEnum::ATOM, 0, 128)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .and_then(|r| r.value32().map(|v| v.collect::<Vec<_>>()))
+        {
+            if state.contains(&self.fullscreen)
+                || (state.contains(&self.max_vert) && state.contains(&self.max_horz))
+            {
+                return None;
+            }
+        }
+        if let Some(types) = conn
+            .get_property(false, active, self.win_type, AtomEnum::ATOM, 0, 16)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .and_then(|r| r.value32().map(|v| v.collect::<Vec<_>>()))
+        {
+            if !types.is_empty() && !types.contains(&self.normal_type) {
+                return None;
+            }
+        }
+        let geo = conn.get_geometry(active).ok()?.reply().ok()?;
+        let pos = conn
+            .translate_coordinates(active, self.root, 0, 0)
+            .ok()?
+            .reply()
+            .ok()?;
+        let extents = conn
+            .get_property(false, active, self.frame_extents, AtomEnum::CARDINAL, 0, 4)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .and_then(|r| r.value32().map(|v| v.collect::<Vec<_>>()))
+            .filter(|v| v.len() >= 3);
+        let (ext_l, ext_r, ext_t, ext_b) = extents
+            .map(|v| (v[0] as f64, v[1] as f64, v[2] as f64, v.get(3).copied().unwrap_or(0) as f64))
+            .unwrap_or((0.0, 0.0, 0.0, 0.0));
+        let left = pos.dst_x as f64 - ext_l;
+        let right = pos.dst_x as f64 + geo.width as f64 + ext_r;
+        let top = pos.dst_y as f64 - ext_t;
+        if right - left < 120.0 || geo.height < 80 {
+            return None;
+        }
+        Some([left, right, top, pos.dst_y as f64 + geo.height as f64 + ext_b])
     }
 }
 

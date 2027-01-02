@@ -4,6 +4,10 @@ import { PaopaoWebGLRenderer, supportsDesktopShader } from '../web/engine/paopao
 import { restPose } from '../web/engine/paopao_pose.js';
 import { PAOPAO_LIST } from '../web/engine/paopao_catalog.js';
 import { ClickMark } from '../web/engine/click_mark.js';
+import { AmbientFx, isLateNight } from '../web/engine/ambient_fx.js';
+import { encodeGif } from '../web/engine/gif_encoder.js';
+import { renderPaopaoCPU } from '../web/engine/paopao_rig_cpu.js';
+import { encodeShareCode, decodeShareCode, readShareHash, buildShareHash } from '../web/app/share_code.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -584,4 +588,277 @@ test('desktop controls cancel recording and picking, and display registration fa
   $('#opt-capture').checked = true;
   $('#opt-capture').onchange();
   assert.equal(store.now.hideFromCapture, true);
+});
+
+test('GNOME and KWin bridges report active normal window ledge and omit maximized or fullscreen windows', () => {
+  const gnomeSrc = readFileSync(new URL('../linux-bridge/gnome-extension/extension.js', import.meta.url), 'utf8')
+    .replace(/^import\s+.*$/gm, '').replace('export default class', 'class') + '\nPaopaoCursorExtension;';
+  let gnomeSent = '';
+  let focusWin = {
+    is_fullscreen: () => false,
+    get_pid: () => 999,
+    get_window_type: () => 0,
+    get_maximized: () => 0,
+    get_frame_rect: () => ({ x: 120, y: 180, width: 640, height: 420 }),
+  };
+  const Ext = runInNewContext(gnomeSrc, {
+    Clutter: {}, Gio: {}, GLib: {},
+    Meta: { is_wayland_compositor: () => true, WindowType: { NORMAL: 0 }, MaximizeFlags: { BOTH: 3 } },
+    Shell: { ActionMode: { NORMAL: 1 } },
+    Main: { actionMode: 1, layoutManager: { uiGroup: { get_children: () => [] } } },
+    Extension: class {},
+    global: {
+      get_pointer: () => [200, 200, 0],
+      screen_width: 1920, screen_height: 1080,
+      display: { get focus_window() { return focusWin; } },
+      stage: { get_actor_at_pos: () => null }, top_window_group: null,
+    },
+  });
+  const ext = new Ext();
+  ext._tracker = {};
+  ext._told = '';
+  ext._call = (what, text) => { if (what === 'At') gnomeSent = text; };
+  ext._tell();
+  assert.deepEqual(gnomeSent.split(' ').slice(11).map(Number), [120, 760, 180, 600]);
+  focusWin.minimized = true;
+  ext._tell();
+  assert.deepEqual(gnomeSent.split(' ').slice(11), ['-2']);
+  focusWin.minimized = false;
+  ext._tell();
+  focusWin = { ...focusWin, get_maximized: () => 3 };
+  ext._tell();
+  assert.deepEqual(gnomeSent.split(' ').slice(11), ['-2']);
+
+  const kwinSrc = readFileSync(new URL('../linux-bridge/kwin/paopao-cursor.js', import.meta.url), 'utf8');
+  let kwinSent = '';
+  const sandbox = {
+    QTimer: class { timeout = { connect() {} }; start() {} },
+    workspace: {
+      cursorPos: { x: 20, y: 30 }, cursorPosChanged: { connect() {} },
+      virtualScreenGeometry: { x: 0, y: 0, width: 1920, height: 1080 },
+      activeWindow: { normalWindow: true, fullScreen: false, maximizeMode: 0, frameGeometry: { x: 300, y: 140, width: 500, height: 320 } },
+    },
+    callDBus(...args) { kwinSent = args.at(-1); },
+  };
+  runInNewContext(kwinSrc, sandbox);
+  assert.deepEqual(kwinSent.split(' ').slice(11).map(Number), [300, 800, 140, 460]);
+  for (const change of [{ minimized: true }, { fullScreen: true }, { maximizeMode: 3 }, { frameGeometry: { width: 300, height: 200 } }]) {
+    const w = sandbox.workspace.activeWindow;
+    sandbox.workspace.activeWindow = { ...w, ...change };
+    sandbox.tell();
+    assert.equal(kwinSent.split(' ').length, 11);
+    sandbox.workspace.activeWindow = w;
+  }
+});
+
+test('ambient FX reuses fixed ring pool, scales opacity with masterAlpha and clears on hide', () => {
+  const fx = new AmbientFx();
+  const slot0 = fx._footprints[0];
+  for (let i = 0; i < 60; i++) {
+    fx.spawnFootprint(100 + i * 5, 200, PAOPAO_LIST[i % PAOPAO_LIST.length], 10, 0.2, i);
+  }
+  fx.step(0.016);
+  assert.equal(fx._footprints[0], slot0);
+  assert.equal(fx.footprintCount, fx._footprints.length);
+
+  const alphas = [];
+  const ctx = new Proxy({
+    set globalAlpha(v) { alphas.push(v); },
+    get globalAlpha() { return alphas.at(-1) ?? 1; },
+  }, { get: (t, k) => k in t ? t[k] : (() => {}) });
+  fx.drawFootprints(ctx, 1, 0.25, 0, 0);
+  assert.ok(alphas.length > 0);
+  assert.ok(alphas.every(a => a <= 0.25 + 1e-6));
+
+  const skipped = [];
+  fx.drawFootprints({ save() { skipped.push(1); } }, 1, 0.005, 0, 0);
+  assert.equal(skipped.length, 0);
+
+  fx.clear();
+  assert.equal(fx.activeCount, 0);
+
+  assert.equal(normalizeSettings().footprintStyle, 'auto');
+  assert.equal(normalizeSettings({ footprintStyle: 'si' }).footprintStyle, 'si');
+  assert.equal(normalizeSettings({ footprintStyle: 'invalid' }).footprintStyle, 'auto');
+  fx.sampleTeam([{ x: 100, y: 100, state: 'run', paopao: 'dusk', pose: { yaw: 0.4 } }], 0.016, true, 204, 'si');
+  fx.sampleTeam([{ x: 160, y: 100, state: 'run', paopao: 'dusk', pose: { yaw: 0.4 } }], 0.016, true, 204, 'si');
+  assert.equal(fx._footprints.find(p => p.active)?.paopao, 'si');
+});
+
+test('late-night window shortens idle sleep threshold by 25% without impeding chase or click', () => {
+  assert.equal(isLateNight(new Date(2027, 0, 2, 23, 29)), false);
+  assert.equal(isLateNight(new Date(2027, 0, 2, 23, 30)), true);
+  assert.equal(isLateNight(new Date(2027, 0, 2, 5, 29)), true);
+  assert.equal(isLateNight(new Date(2027, 0, 2, 5, 30)), false);
+
+  const day = new PaopaoController(400, 400);
+  const night = new PaopaoController(400, 400);
+  for (let i = 0; i < 310; i++) {
+    day.update(1 / 60, { cursorX: 900, cursorY: 600 }, { behaviorMode: 'stationary', lateNight: false });
+    night.update(1 / 60, { cursorX: 900, cursorY: 600 }, { behaviorMode: 'stationary', lateNight: true });
+  }
+  assert.equal(day.activeClip, 'idle');
+  assert.equal(night.activeClip, 'drowsy');
+  const clicked = night.update(1 / 60, { cursorX: 405, cursorY: 400, leftClicked: true }, { behaviorMode: 'stationary', lateNight: true });
+  assert.equal(clicked.state, 'clickBounce');
+});
+
+test('GIF89a encoder writes valid header, transparency, NETSCAPE2.0 loop, delays and decodable LZW frames', () => {
+  const w = 64, h = 64;
+  const pose = restPose();
+  const realFrame = renderPaopaoCPU(pose, { paopao: 'dusk', width: w, height: h, x: 32, y: 44, groundShadow: true });
+  const gradFrame = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 4;
+      if (x < 8 && y < 8) continue;
+      gradFrame[o] = (x * 4) & 255;
+      gradFrame[o + 1] = (y * 4) & 255;
+      gradFrame[o + 2] = ((x + y) * 2) & 255;
+      gradFrame[o + 3] = 255;
+    }
+  }
+  const gif = encodeGif({
+    width: w,
+    height: h,
+    loop: 0,
+    frames: [
+      { rgba: realFrame, delayMs: 80 },
+      { rgba: gradFrame, delayMs: 120 },
+      { rgba: realFrame, delayMs: 60 },
+    ],
+  });
+
+  assert.equal(Buffer.from(gif.slice(0, 6)).toString('ascii'), 'GIF89a');
+  assert.equal(gif[6] | (gif[7] << 8), w);
+  assert.equal(gif[8] | (gif[9] << 8), h);
+  assert.equal(gif[10], 0xf7);
+  assert.equal(gif[11], 255);
+  assert.equal(gif[gif.length - 1], 0x3b);
+
+  const lzwDecode = (bytes, minCodeSize) => {
+    const clear = 1 << minCodeSize;
+    const eoi = clear + 1;
+    let codeSize = minCodeSize + 1;
+    let nextCode = eoi + 1;
+    let dict = [];
+    const reset = () => {
+      dict = [];
+      for (let i = 0; i < clear; i++) dict[i] = [i];
+      codeSize = minCodeSize + 1;
+      nextCode = eoi + 1;
+    };
+    reset();
+    let bitPos = 0;
+    const readCode = () => {
+      let val = 0;
+      for (let b = 0; b < codeSize; b++) {
+        const byteIdx = bitPos >> 3;
+        val |= ((bytes[byteIdx] >> (bitPos & 7)) & 1) << b;
+        bitPos++;
+      }
+      return val;
+    };
+    const out = [];
+    let prev = null;
+    while ((bitPos + codeSize) <= bytes.length * 8) {
+      const code = readCode();
+      if (code === clear) {
+        reset();
+        prev = null;
+        continue;
+      }
+      if (code === eoi) break;
+      let entry;
+      if (code < dict.length) entry = dict[code];
+      else if (code === nextCode && prev) entry = [...prev, prev[0]];
+      else throw new Error('Invalid LZW code ' + code);
+      for (let i = 0; i < entry.length; i++) out.push(entry[i]);
+      if (prev && nextCode < 4096) {
+        dict[nextCode++] = [...prev, entry[0]];
+        if (nextCode === (1 << codeSize) && codeSize < 12) codeSize++;
+      }
+      prev = entry;
+    }
+    return out;
+  };
+
+  let pos = 13 + 256 * 3;
+  let hasNetscape = false;
+  const delays = [];
+  const decodedFrames = [];
+  while (pos < gif.length && gif[pos] !== 0x3b) {
+    if (gif[pos] === 0x21 && gif[pos + 1] === 0xff) {
+      const len = gif[pos + 2];
+      const tag = Buffer.from(gif.slice(pos + 3, pos + 3 + len)).toString('ascii');
+      if (tag === 'NETSCAPE2.0') hasNetscape = true;
+      pos += 3 + len;
+      while (gif[pos] !== 0) pos += 1 + gif[pos];
+      pos++;
+    } else if (gif[pos] === 0x21 && gif[pos + 1] === 0xf9) {
+      assert.equal(gif[pos + 2], 4);
+      assert.equal(gif[pos + 3] & 1, 1);
+      assert.equal((gif[pos + 3] >> 2) & 7, 2);
+      delays.push(gif[pos + 4] | (gif[pos + 5] << 8));
+      assert.equal(gif[pos + 6], 255);
+      pos += 8;
+    } else if (gif[pos] === 0x2c) {
+      pos += 10;
+      const minCodeSize = gif[pos++];
+      const sub = [];
+      while (gif[pos] !== 0) {
+        const n = gif[pos++];
+        for (let i = 0; i < n; i++) sub.push(gif[pos++]);
+      }
+      pos++;
+      decodedFrames.push(lzwDecode(sub, minCodeSize));
+    } else {
+      throw new Error('Unexpected GIF block 0x' + gif[pos].toString(16));
+    }
+  }
+
+  assert.equal(hasNetscape, true);
+  assert.deepEqual(delays, [8, 12, 6]);
+  assert.equal(decodedFrames.length, 3);
+  for (const px of decodedFrames) assert.equal(px.length, w * h);
+  assert.equal(decodedFrames[0][0], 255);
+  assert.equal(decodedFrames[1][0], 255);
+  assert.notEqual(decodedFrames[1][10 * w + 10], 255);
+});
+
+test('share code round-trips character, dyes and team composition, and safely rejects malformed input', () => {
+  const src = normalizeSettings({
+    paopao: 'wang',
+    teamCount: 4,
+    team: [
+      { paopao: 'wang', mode: 'inherit', action: 'auto' },
+      { paopao: 'ling', mode: 'perch', action: 'happyHop' },
+      { paopao: 'longnian', mode: 'roam', action: 'auto' },
+      { paopao: 'dusk', mode: 'stationary', action: 'sleep' },
+    ],
+    customColors: {
+      wang: { coat: '#112233', accent: '#445566', eye: '#778899' },
+      ling: { coat: '#abcdef', accent: null, eye: '#fedcba' },
+    },
+  });
+  const code = encodeShareCode(src);
+  assert.ok(/^[A-Za-z0-9_-]+$/.test(code));
+  const decoded = decodeShareCode(code);
+  assert.ok(decoded);
+  assert.equal(decoded.paopao, 'wang');
+  assert.equal(decoded.teamCount, 4);
+  assert.deepEqual(decoded.customColors.wang, { coat: '#112233', accent: '#445566', eye: '#778899' });
+  assert.deepEqual(decoded.customColors.ling, { coat: '#abcdef', accent: null, eye: '#fedcba' });
+  assert.deepEqual(decoded.team[1], { paopao: 'ling', mode: 'perch', action: 'happyHop' });
+  assert.deepEqual(decoded.team[3], { paopao: 'dusk', mode: 'stationary', action: 'sleep' });
+
+  const fromHash = readShareHash(buildShareHash(code));
+  assert.deepEqual(fromHash, decoded);
+  assert.deepEqual(decodeShareCode('https://example.com/dashboard.html' + buildShareHash(code)), decoded);
+
+  const badVersion = Buffer.from(JSON.stringify({ v: 99, p: 0 })).toString('base64url');
+  const badRole = Buffer.from(JSON.stringify({ v: 1, p: 999 })).toString('base64url');
+  for (const invalid of [null, undefined, 123, '', '   ', '!!!', 'not-valid-json', badVersion, badRole, 'a'.repeat(3000)]) {
+    assert.equal(decodeShareCode(invalid), null);
+  }
 });

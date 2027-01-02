@@ -13,11 +13,17 @@ function tell() {
   const full = f && p.x >= f.x && p.y >= f.y && p.x < f.x + f.width && p.y < f.y + f.height;
   const qt = workspace.mouseButtons;
   const buttons = typeof qt === 'number' ? (qt & 1) | ((qt & 4) >> 1) | ((qt & 2) << 1) : -1;
-  callDBus(APP, '/', APP, 'At', [
+  const fields = [
     Math.round(p.x), Math.round(p.y),
     s.x, s.y, s.width, s.height,
     hidden ? 1 : 0, buttons, 0, 1, full ? 1 : 0,
-  ].join(' '));
+  ];
+  const wg = !full && w && !w.minimized && !w.fullScreen && w.normalWindow && w.maximizeMode !== 3
+    && (typeof overlayPid === 'undefined' || w.pid !== overlayPid) ? w.frameGeometry : null;
+  if (wg && [wg.x, wg.y, wg.width, wg.height].every(Number.isFinite) && wg.width >= 120 && wg.height >= 80) {
+    fields.push(Math.round(wg.x), Math.round(wg.x + wg.width), Math.round(wg.y), Math.round(wg.y + wg.height));
+  }
+  callDBus(APP, '/', APP, 'At', fields.join(' '));
 }
 
 if (workspace.mouseWheelChanged && workspace.mouseWheelChanged.connect) {

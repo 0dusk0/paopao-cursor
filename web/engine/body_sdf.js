@@ -160,9 +160,9 @@ export function evalLongNianSash(x, y) {
 }
 
 export function evalBody(f, qx, qy, qz) {
-  const frontZ = f.isLongNian ? (qz - 0.74) : qz;
+  const frontZ = f.paopao.body.flexible ? (qz - 0.74) : qz;
   const frontW = smoothstep(-0.35, 0.35, frontZ) * (1.0 - f.longAmt);
-  const cheekW = 1.0 + (f.isSi ? 0.098 : 0.085) * smoothstep(0.60, 0.10, qy) * frontW;
+  const cheekW = 1.0 + f.paopao.body.cheek * smoothstep(0.60, 0.10, qy) * frontW;
   const sx = (f.spineBend ? qx - spineOffset(f.spineBend, qz) : qx) / cheekW;
   const head = f.restHead || f.pHead;
   const hr = f.headRad;
@@ -172,11 +172,11 @@ export function evalBody(f, qx, qy, qz) {
     0.19
   );
   d = smin(d, sdCap(sx, qy, qz, f.bodyCap[1]), 0.19);
-  d = smin(d, sdCap(sx, qy, qz, f.bodyCap[2]), f.isLongNian ? 0.21 : 0.16);
+  d = smin(d, sdCap(sx, qy, qz, f.bodyCap[2]), f.paopao.body.flexible ? 0.21 : 0.16);
   if (f.longAmt < 0.95) {
     d = lerp(smax(d, 0.052 - qy, 0.13), d, f.longAmt);
   }
-  if (f.isDusk && d < 0.06 && qy > 0.08) {
+  if (f.paopao.body.relief && d < 0.06 && qy > 0.08) {
     const dPat = evalDuskWaistRelief(f, qx, qy, qz);
     if (dPat < 0.024) {
       const fadeY = smoothstep(0.08, 0.15, qy);
@@ -184,5 +184,5 @@ export function evalBody(f, qx, qy, qz) {
       d -= relief * 0.017;
     }
   }
-  return d * (f.isDusk ? 0.86 : 0.94);
+  return d * (f.paopao.body.relief ? 0.86 : 0.94);
 }

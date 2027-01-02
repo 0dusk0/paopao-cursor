@@ -10,14 +10,19 @@ import { PaopaoRig } from '../engine/paopao_rig.js';
 import { PaopaoController } from '../engine/paopao_controller.js';
 import { PaopaoAudioEngine } from '../engine/audio_engine.js';
 import { ClickMark, MARK_COLOURS } from '../engine/click_mark.js';
+import { AmbientFx, isLateNight } from '../engine/ambient_fx.js';
+import { renderPaopaoCPU } from '../engine/paopao_rig_cpu.js';
+import { encodeGif } from '../engine/gif_encoder.js';
 import { renderPreviewSheetToCanvas } from '../engine/preview_sheet.js';
-import { TEAM_ACTIONS, TEAM_MODES, ACTION_META, createSettingsStore } from './settings_store.js';
+import { encodeShareCode, decodeShareCode, readShareHash, buildShareHash } from './share_code.js';
+import { TEAM_ACTIONS, TEAM_MODES, FOOTPRINT_STYLES, ACTION_META, createSettingsStore } from './settings_store.js';
 
 const store = createSettingsStore();
 const audio = new PaopaoAudioEngine('./assets/audio');
 const stageCtrl = new PaopaoController(320, 220);
 
 const stageTeam = new PaopaoTeam(stageCtrl);
+const stageFx = new AmbientFx();
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
 
@@ -239,6 +244,13 @@ function initUI() {
   $('#btn-prefs').onclick = () => openDrawer('drawer-prefs');
   $('#me').onclick = () => openDrawer('drawer-appear');
   $$('.close-drawer').forEach((b) => (b.onclick = () => openDrawer(null)));
+  $$('[data-official-link]').forEach((a) => {
+    a.onclick = (e) => {
+      if (!store.isTauri) return;
+      e.preventDefault();
+      store.invoke('open_official_repo').catch(() => {});
+    };
+  });
 
   $('#power-toggle').onchange = (e) => store.set({ enabled: e.target.checked });
   $$('#mode-seg button').forEach((b) => {
@@ -250,6 +262,10 @@ function initUI() {
 
   $('#opt-lit').onchange = (e) => store.set({ lit: e.target.checked });
   $('#opt-sticker').onchange = (e) => store.set({ stickerBorder: e.target.checked });
+  $('#opt-footprints').onchange = (e) => store.set({ footprints: e.target.checked });
+  const fpStyleEl = $('#opt-footprint-style');
+  for (const [id, label] of Object.entries(FOOTPRINT_STYLES)) fpStyleEl.add(new Option(label, id));
+  fpStyleEl.onchange = (e) => store.set({ footprintStyle: e.target.value });
   $('#opt-size').oninput = (e) => store.set({ sizePct: Number(e.target.value) });
   $('#opt-outline').oninput = (e) => store.set({ outlineScale: Number(e.target.value) });
 
@@ -264,6 +280,38 @@ function initUI() {
   $('#btn-reset-dye').onclick = () => {
     const b = store.now.paopao;
     store.set({ customColors: { [b]: { coat: null, accent: null, eye: null } } });
+  };
+
+  const flashLabel = (btn, text, fallback) => {
+    btn.textContent = text;
+    clearTimeout(btn._flashTimer);
+    btn._flashTimer = setTimeout(() => { btn.textContent = fallback; }, 1400);
+  };
+  $('#btn-copy-share').onclick = async (e) => {
+    const btn = e.currentTarget;
+    const code = encodeShareCode(store.now);
+    const inputEl = $('#share-code-input');
+    inputEl.value = code;
+    if (!store.isTauri && typeof history !== 'undefined') {
+      try { history.replaceState(null, '', buildShareHash(code)); } catch {}
+    }
+    try {
+      await navigator.clipboard?.writeText(code);
+      flashLabel(btn, '已复制', '复制分享码');
+    } catch {
+      inputEl.select?.();
+      flashLabel(btn, '已生成', '复制分享码');
+    }
+  };
+  $('#btn-import-share').onclick = (e) => {
+    const btn = e.currentTarget;
+    const patch = decodeShareCode($('#share-code-input').value);
+    if (!patch) {
+      flashLabel(btn, '无效码', '导入');
+      return;
+    }
+    store.set(patch);
+    flashLabel(btn, '已导入', '导入');
   };
 
   $$('#prefs-tabs button').forEach((b) => {
@@ -313,6 +361,49 @@ function initUI() {
   $$('#v-speeds button').forEach((b) => {
     b.onclick = () => { viewerState.speed = Number(b.dataset.spd); syncViewerControls(); };
   });
+
+  $('#btn-export-gif').onclick = (e) => {
+    const btn = e.currentTarget;
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = '导出中…';
+    requestAnimationFrame(() => {
+      try {
+        const cfg = store.now;
+        const clip = CLIPS[viewerState.clip];
+        const yaw = ((viewerState.dir + 4) % 8 - 4) * (Math.PI / 4);
+        const denom = clip.loop ? clip.frames : Math.max(1, clip.frames - 1);
+        const delayMs = Math.max(20, Math.round((clip.duration * 1000) / (clip.frames * viewerState.speed)));
+        const baseOpts = {
+          ...renderOptsFor(cfg.paopao, cfg),
+          state: viewerState.clip,
+          width: 240,
+          height: 240,
+          x: 120,
+          y: 165,
+          groundShadow: true,
+          enableFx: true,
+        };
+        const frames = [];
+        for (let i = 0; i < clip.frames; i++) {
+          const u = i / denom;
+          const pose = clip.pose(u, cfg.paopao);
+          pose.yaw = yaw;
+          frames.push({ rgba: renderPaopaoCPU(pose, baseOpts), delayMs });
+        }
+        const bytes = encodeGif({ width: 240, height: 240, frames, loop: 0 });
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'image/gif' }));
+        const a = document.createElement('a');
+        a.download = `${cfg.paopao}_${viewerState.clip}.gif`;
+        a.href = url;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '导出 GIF';
+      }
+    });
+  };
 
   $('#btn-dl-sheet').onclick = () => {
     const canvas = $('#sheet-canvas');
@@ -438,7 +529,7 @@ async function refreshBridgeCard() {
   try {
     const st = await store.invoke('get_bridge_status');
     if (request !== bridgeRequest) return;
-    const key = JSON.stringify([rendererBadge, st?.connected, st?.backend, st?.message, st?.canInstallGnomeExt, st?.extensionInstalled]);
+    const key = JSON.stringify([rendererBadge, st?.connected, st?.backend, st?.message, st?.canInstallGnomeExt, st?.extensionInstalled, st?.extensionOutdated]);
     if (bridgeKey === key) return;
     bridgeKey = key;
     actionsEl.replaceChildren();
@@ -448,7 +539,7 @@ async function refreshBridgeCard() {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'action-link';
-      btn.textContent = st.extensionInstalled ? '重新启用 GNOME 扩展' : '安装 GNOME 扩展';
+      btn.textContent = st.extensionOutdated ? '更新扩展' : st.extensionInstalled ? '重新启用 GNOME 扩展' : '安装 GNOME 扩展';
       btn.onclick = async () => {
         btn.disabled = true;
         btn.textContent = '安装中…';
@@ -488,6 +579,9 @@ function syncUI(cfg) {
 
   $('#opt-lit').checked = cfg.lit;
   $('#opt-sticker').checked = cfg.stickerBorder;
+  $('#opt-footprints').checked = cfg.footprints;
+  $('#footprint-style-row').style.display = cfg.footprints ? 'flex' : 'none';
+  $('#opt-footprint-style').value = cfg.footprintStyle;
   $('#opt-size').value = cfg.sizePct;
   $('#lbl-size').textContent = `${cfg.sizePct}%`;
   $('#opt-outline').value = cfg.outlineScale;
@@ -643,10 +737,16 @@ function stageLoop(ts) {
     boxSizePx: box / dpr,
     speedMode: cfg.speedMode,
     offActions: cfg.off,
+    lateNight: isLateNight(),
     bounds: { minX: 70, minY: 90, maxX: Math.max(80, w - 70), maxY: Math.max(100, h - 55) },
   });
   stageInput.leftClicked = stageInput.rightClicked = stageInput.middleClicked = false;
   stageInput.scrollDelta = 0;
+
+  stageFx.sampleTeam(members, dt, cfg.footprints, box / dpr, cfg.footprintStyle);
+  stageFx.step(dt);
+  const stageAlpha = cfg.normalOpacityPct / 100;
+  stageFx.drawFootprints(stageCtx, dpr, stageAlpha);
 
   const out = members[0];
   if (stageSound()) audio.syncTeamLoops(members);
@@ -665,16 +765,23 @@ function stageLoop(ts) {
     y: member.y * dpr,
     groundShadow: true,
     enableFx: true,
-    masterAlpha: cfg.normalOpacityPct / 100,
+    masterAlpha: stageAlpha,
   });
 
   const clipMeta = CLIPS[out.state];
-  const label = clipMeta ? clipMeta.label : out.state;
+  const label = clipMeta ? clipMeta.label : out.state === 'social' ? '偶遇' : out.state;
   if (lastStageClip === out.state) return;
   lastStageClip = out.state;
   stageStateEl.textContent = label;
   $$('#moves .move-btn').forEach((b) => b.classList.toggle('on', b.dataset.clip === out.state));
 }
+
+const applyShareHash = () => {
+  const patch = readShareHash(window.location.hash);
+  if (patch) store.set(patch);
+};
+applyShareHash();
+window.addEventListener('hashchange', applyShareHash);
 
 initUI();
 initAutostart(store, $('#autostart-row'), $('#opt-autostart'), $('#autostart-hint'));
@@ -682,6 +789,12 @@ syncViewerControls();
 store.on(syncUI);
 store.listen('demo', p => {
   if (p?.clip && !p.fromPanel) stageTeam.triggerDemo(p.clip, p.duration);
+});
+store.listen('open_about', () => {
+  if (activeDrawer !== 'drawer-prefs') openDrawer('drawer-prefs');
+  const sysTab = $('#prefs-tabs button[data-tab="3"]');
+  if (sysTab) sysTab.click();
+  $('#prefs-about-box')?.scrollIntoView({ behavior: 'smooth', block: 'end' });
 });
 syncUI(store.now);
 // Let WebKit paint the controls before compiling shaders or generating previews.

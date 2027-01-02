@@ -14,7 +14,7 @@ const link = (r, suffix, label) => {
 };
 const join = (...parts) => parts.filter(Boolean).join(' · ');
 const exe = r => link(r, 'PaopaoCursor-windows-x64.exe', '下载 Windows x64 便携版 · EXE');
-const gifs = r => link(r, '-gifs.zip', '五角色 GIF 合集');
+const gifs = r => r && link(r, '-gifs.zip', version(r).startsWith('v1.') ? '五角色 GIF 合集' : '七角色 GIF 合集');
 const checksum = r => link(r, 'SHA256SUMS.txt', 'SHA-256 校验文件');
 const archive = '展开原始发布说明';
 

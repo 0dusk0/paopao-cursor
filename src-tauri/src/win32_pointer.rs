@@ -227,16 +227,20 @@ pub fn sample_once() -> Option<PointerPayload> {
         let mut rc = RECT::default();
         let monitor =
             GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mut info) != 0;
-        let fullscreen = !fg.is_null()
+        let valid_fg = !fg.is_null()
             && fg != GetShellWindow()
             && fg != GetDesktopWindow()
             && GetWindowThreadProcessId(fg, &mut pid) != 0
             && pid != std::process::id()
-            // Auto-hide leaves only a thin taskbar strip. The invisible resize
-            // borders of a maximized window can extend beyond that strip.
-            && !(IsZoomed(fg) != 0
-                && GetWindowLongW(fg, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION)
-            && GetWindowRect(fg, &mut rc) != 0
+            && GetWindowRect(fg, &mut rc) != 0;
+        let fg_style = if valid_fg {
+            GetWindowLongW(fg, GWL_STYLE) as u32
+        } else {
+            0
+        };
+        let zoomed = valid_fg && IsZoomed(fg) != 0;
+        let fullscreen = valid_fg
+            && !(zoomed && fg_style & WS_CAPTION == WS_CAPTION)
             && monitor
             && rc.left <= info.rcMonitor.left
             && rc.top <= info.rcMonitor.top
@@ -252,6 +256,18 @@ pub fn sample_once() -> Option<PointerPayload> {
                 fullscreen_app.as_str(),
                 "screenclippinghost.exe" | "snippingtool.exe" | "screensketch.exe"
             );
+        let ledge = if valid_fg
+            && !fullscreen
+            && !zoomed
+            && IsIconic(fg) == 0
+            && fg_style & (WS_CAPTION | WS_VISIBLE) == (WS_CAPTION | WS_VISIBLE)
+            && rc.right - rc.left >= 120
+            && rc.bottom - rc.top >= 80
+        {
+            Some([rc.left as f64, rc.right as f64, rc.top as f64, rc.bottom as f64])
+        } else {
+            None
+        };
         let mut cursor = CURSORINFO {
             cbSize: std::mem::size_of::<CURSORINFO>() as u32,
             ..Default::default()
@@ -265,7 +281,6 @@ pub fn sample_once() -> Option<PointerPayload> {
             origin_y: y as f64,
             width: width as f64,
             height: height as f64,
-            // A secondary display's taskbar can lie inside the virtual desktop.
             covered: monitor && pt.y >= info.rcMonitor.bottom - 3,
             fullscreen_app,
             game,
@@ -278,6 +293,7 @@ pub fn sample_once() -> Option<PointerPayload> {
                     .iter()
                     .any(|id| cursor.hCursor == LoadCursorW(null_mut(), *id)),
             dpr: 1.0,
+            ledge,
         })
     }
 }

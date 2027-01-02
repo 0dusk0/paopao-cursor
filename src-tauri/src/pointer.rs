@@ -29,6 +29,8 @@ pub struct PointerPayload {
     pub game: bool,
     pub busy: bool,
     pub dpr: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ledge: Option<[f64; 4]>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -38,6 +40,7 @@ pub struct BridgeStatus {
     pub connected: bool,
     pub can_install_gnome_ext: bool,
     pub extension_installed: bool,
+    pub extension_outdated: bool,
     pub message: String,
 }
 
@@ -45,6 +48,8 @@ pub struct BridgeStatus {
 pub struct BridgeShared {
     #[cfg(target_os = "linux")]
     pub dbus_connected: AtomicBool,
+    #[cfg(target_os = "linux")]
+    pub window_geometry: AtomicBool,
     #[cfg(target_os = "linux")]
     pub native_wheel: AtomicBool,
     pub native_connected: AtomicBool,
@@ -195,6 +200,7 @@ impl DbusBridge {
         let h = parts[5].max(1.0);
         let covered = parts[6] > 0.5;
         let mut kde = self.shared.kde.lock().unwrap();
+        self.shared.window_geometry.store(parts.len() == 15 || (parts.len() == 12 && parts[11] == -2.0), Ordering::Relaxed);
         let first = !self.shared.dbus_connected.swap(true, Ordering::AcqRel);
         kde.active = parts[7] < 0.0;
         let buttons = if kde.active {
@@ -206,6 +212,7 @@ impl DbusBridge {
         let spr_h = parts.get(9).copied().unwrap_or(0.0);
         let fullscreen = parts.get(10).copied().unwrap_or(0.0) > 0.5;
         let text_cursor = spr_h > 10.0 && hot_y > spr_h * 0.35 && hot_y < spr_h * 0.65;
+        let ledge = bridge_ledge(&parts);
 
         store_and_emit(
             &self.app,
@@ -224,6 +231,7 @@ impl DbusBridge {
                 fullscreen,
                 busy: false,
                 dpr: 1.0,
+                ledge,
             },
         );
         drop(kde);
@@ -343,6 +351,22 @@ async fn run_desktop_bridge(
         }
     }
     std::future::pending().await
+}
+
+#[cfg(target_os = "linux")]
+fn bridge_ledge(parts: &[f64]) -> Option<[f64; 4]> {
+    let &[left, right, top] = parts.get(11..14)? else { return None };
+    let bottom = parts.get(14).copied().unwrap_or(top);
+    let rect = [left, right, top, bottom];
+    (parts[10] == 0.0 && rect.iter().all(|v| v.is_finite()) && right - left >= 120.0
+        && (parts.len() == 14 || bottom - top >= 80.0)).then_some(rect)
+}
+
+#[cfg(target_os = "linux")]
+fn outdated_extension(dir: &std::path::Path) -> bool {
+    [("extension.js", include_str!("../../linux-bridge/gnome-extension/extension.js")),
+     ("metadata.json", include_str!("../../linux-bridge/gnome-extension/metadata.json"))]
+        .iter().any(|(name, bundled)| std::fs::read_to_string(dir.join(name)).as_deref().ok() != Some(*bundled))
 }
 
 #[cfg(target_os = "linux")]
@@ -486,6 +510,7 @@ pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
             let mut last_toggle = None;
             let mut next_check = std::time::Instant::now();
             let mut fullscreen = false;
+            let mut ledge: Option<[f64; 4]> = None;
             let mut last_sig = None;
             loop {
                 if !session.wayland {
@@ -533,6 +558,7 @@ pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
                         }
                     }
                     fullscreen = desktop.fullscreen(&conn).unwrap_or(false);
+                    ledge = if fullscreen { None } else { desktop.active_ledge(&conn) };
                     next_check = std::time::Instant::now() + std::time::Duration::from_millis(150);
                 }
                 let hide = {
@@ -564,6 +590,7 @@ pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
                             if (mask & 0x0400) != 0 {
                                 buttons |= 4;
                             }
+                            let ledge_sig = ledge.map(|v| [v[0].round() as i32, v[1].round() as i32, v[2].round() as i32, v[3].round() as i32]);
                             let sig = Some((
                                 reply.root_x,
                                 reply.root_y,
@@ -571,13 +598,13 @@ pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
                                 fullscreen,
                                 desktop.busy,
                                 desktop.text,
+                                ledge_sig,
                             ));
                             if use_buttons {
                                 let mut kde = shared_x11.kde.lock().unwrap();
                                 kde.x11 = buttons;
                                 supplement(&app_x11, &shared_x11, Some(kde.current()), wheel);
                             } else if sig != last_sig || wheel != 0.0 {
-                                // The shell may have sent its first sample during query_pointer.
                                 let _guard = shared_x11.kde.lock().unwrap();
                                 if shared_x11.dbus_connected.load(Ordering::Acquire) {
                                     continue;
@@ -603,6 +630,7 @@ pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
                                         fullscreen,
                                         busy: desktop.busy,
                                         dpr: 1.0,
+                                        ledge,
                                     },
                                 );
                             }
@@ -662,6 +690,7 @@ pub fn get_status(shared: &BridgeShared) -> BridgeStatus {
                 connected: native_ok,
                 can_install_gnome_ext: false,
                 extension_installed: false,
+                extension_outdated: false,
                 message: {
                     let error = shared.hypr_error.lock().unwrap();
                     if !native_ok && error.is_empty() {
@@ -695,7 +724,12 @@ pub fn get_status(shared: &BridgeShared) -> BridgeStatus {
         } else {
             "X11"
         };
-        let message = if dbus_ok {
+        let outdated = ext_installed && ext_dir.as_deref().is_some_and(outdated_extension);
+        let message = if outdated {
+            "扩展需更新，更新后注销重登"
+        } else if is_gnome && dbus_ok && !shared.window_geometry.load(Ordering::Relaxed) {
+            "旧扩展仍在运行，请注销重登"
+        } else if dbus_ok {
             ""
         } else if is_gnome {
             "全局跟随需要启用 GNOME 扩展"
@@ -712,6 +746,7 @@ pub fn get_status(shared: &BridgeShared) -> BridgeStatus {
             connected: dbus_ok || native_ok,
             can_install_gnome_ext: is_gnome,
             extension_installed: ext_installed,
+            extension_outdated: outdated,
             message: message.into(),
         }
     }
@@ -723,6 +758,7 @@ pub fn get_status(shared: &BridgeShared) -> BridgeStatus {
             connected: shared.native_connected.load(Ordering::Relaxed),
             can_install_gnome_ext: false,
             extension_installed: false,
+            extension_outdated: false,
             message: String::new(),
         }
     }
@@ -734,6 +770,7 @@ pub fn get_status(shared: &BridgeShared) -> BridgeStatus {
             connected: shared.native_connected.load(Ordering::Relaxed),
             can_install_gnome_ext: false,
             extension_installed: false,
+            extension_outdated: false,
             message: if shared.missing_input.load(Ordering::Acquire) {
                 "滚轮监听未授权。请在系统设置 → 隐私与安全性 → 输入监控中允许龙泡泡指针，然后重启应用。".into()
             } else { String::new() },
@@ -765,4 +802,28 @@ fn kde_native_buttons_override_xwayland_including_release() {
     assert_eq!(kde.current(), 6);
     kde.native = Some(0);
     assert_eq!(kde.current(), 0);
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn window_geometry_and_extension_upgrade() {
+    let mut data = vec![0.0; 11];
+    assert_eq!(bridge_ledge(&data), None);
+    data.extend([-900.0, -200.0, -120.0]);
+    assert_eq!(bridge_ledge(&data), Some([-900.0, -200.0, -120.0, -120.0]));
+    data.push(340.0);
+    assert_eq!(bridge_ledge(&data), Some([-900.0, -200.0, -120.0, 340.0]));
+    data[14] = -110.0;
+    assert_eq!(bridge_ledge(&data), None);
+    data[14] = f64::NAN;
+    assert_eq!(bridge_ledge(&data), None);
+    let dir = tempfile::tempdir().unwrap();
+    assert!(outdated_extension(dir.path()));
+    for name in ["metadata.json", "extension.js"] {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../linux-bridge/gnome-extension");
+        std::fs::copy(src.join(name), dir.path().join(name)).unwrap();
+    }
+    assert!(!outdated_extension(dir.path()));
+    std::fs::write(dir.path().join("extension.js"), "old").unwrap();
+    assert!(outdated_extension(dir.path()));
 }

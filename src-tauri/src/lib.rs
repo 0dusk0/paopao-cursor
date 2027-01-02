@@ -144,6 +144,28 @@ fn install_gnome_extension() -> Result<String, String> {
     pointer::install_gnome_ext()
 }
 
+const OFFICIAL_REPO_URL: &str = "https://github.com/0dusk0/paopao-cursor";
+
+fn open_official_url() {
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", OFFICIAL_REPO_URL])
+        .spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open")
+        .arg(OFFICIAL_REPO_URL)
+        .spawn();
+    #[cfg(target_os = "linux")]
+    let _ = std::process::Command::new("xdg-open")
+        .arg(OFFICIAL_REPO_URL)
+        .spawn();
+}
+
+#[tauri::command]
+fn open_official_repo() {
+    open_official_url();
+}
+
 #[tauri::command]
 fn quit_app(app: AppHandle) {
     app.exit(0);
@@ -436,7 +458,8 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let mode_follow = MenuItem::with_id(app, "mode_follow", "跟随鼠标", true, None::<&str>)?;
     let mode_roam   = MenuItem::with_id(app, "mode_roam",   "自由散步", true, None::<&str>)?;
     let mode_stat   = MenuItem::with_id(app, "mode_stat",   "原地停驻", true, None::<&str>)?;
-    let mode_sub = Submenu::with_items(app, "活动模式", true, &[&mode_follow, &mode_roam, &mode_stat])?;
+    let mode_perch  = MenuItem::with_id(app, "mode_perch",  "趴窗口栏", true, None::<&str>)?;
+    let mode_sub = Submenu::with_items(app, "活动模式", true, &[&mode_follow, &mode_roam, &mode_stat, &mode_perch])?;
 
     let demo_happy = MenuItem::with_id(app, "demo_happy", "开心蹦跳", true, None::<&str>)?;
     let demo_long  = MenuItem::with_id(app, "demo_long",  "拉长豆",   true, None::<&str>)?;
@@ -445,12 +468,16 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let demo_sub = Submenu::with_items(app, "演示动作", true, &[&demo_happy, &demo_long, &demo_shock, &demo_sleep])?;
 
     let toggle_i = MenuItem::with_id(app, "toggle", "暂停 / 恢复龙泡泡", true, None::<&str>)?;
+    let about_notice = MenuItem::with_id(app, "about_notice", "完全免费开源 · 谨防倒卖", false, None::<&str>)?;
+    let about_repo = MenuItem::with_id(app, "about_repo", "官方仓库：github.com/0dusk0/paopao-cursor", true, None::<&str>)?;
+    let about_panel = MenuItem::with_id(app, "about_panel", "关于与授权声明", true, None::<&str>)?;
+    let about_sub = Submenu::with_items(app, "关于", true, &[&about_notice, &about_repo, &about_panel])?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit_i = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
 
     let menu = Menu::with_items(
         app,
-        &[&open_i, &paopao_sub, &mode_sub, &demo_sub, &toggle_i, &sep, &quit_i],
+        &[&open_i, &paopao_sub, &mode_sub, &demo_sub, &toggle_i, &about_sub, &sep, &quit_i],
     )?;
 
     let icon = Image::from_bytes(include_bytes!("../icons/128x128.png"))?;
@@ -472,11 +499,17 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             "mode_follow" => { let _ = app.emit("tray_patch", json!({ "behaviorMode": "follow" })); }
             "mode_roam"   => { let _ = app.emit("tray_patch", json!({ "behaviorMode": "roam" })); }
             "mode_stat"   => { let _ = app.emit("tray_patch", json!({ "behaviorMode": "stationary" })); }
+            "mode_perch"  => { let _ = app.emit("tray_patch", json!({ "behaviorMode": "perch" })); }
             "demo_happy" => { let _ = app.emit("demo", json!({ "clip": "happyHop", "duration": 2.6 })); }
             "demo_long"  => { let _ = app.emit("demo", json!({ "clip": "longStretch", "duration": 2.8 })); }
             "demo_shock" => { let _ = app.emit("demo", json!({ "clip": "shock", "duration": 1.6 })); }
             "demo_sleep" => { let _ = app.emit("demo", json!({ "clip": "sleep", "duration": 5.0 })); }
             "toggle" => { let _ = app.emit("hotkey", ()); }
+            "about_repo" => open_official_url(),
+            "about_panel" => {
+                show_dashboard(app);
+                let _ = app.emit("open_about", ());
+            }
             "quit" => app.exit(0),
             _ => {}
         })
@@ -596,6 +629,7 @@ pub fn run() {
             last_fullscreen_app,
             get_bridge_status,
             install_gnome_extension,
+            open_official_repo,
             quit_app,
         ])
         .setup(move |app| {

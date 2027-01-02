@@ -34,3 +34,8 @@ test('unified v1.0.9 links its own Windows files instead of the older dedicated 
   assert.match(body, /app-setup.exe/);
   assert.doesNotMatch(body, /windows-v1.0.8/);
 });
+
+test('v2 release links the seven-character animation pack', () => {
+  const main = release('v2.0.0', 'PaopaoCursor-2.0.0-gifs.zip');
+  assert.match(render(main, null, base, '攀爬'), /七角色 GIF 合集/);
+});

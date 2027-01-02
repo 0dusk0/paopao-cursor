@@ -29,3 +29,26 @@ test('Retina and external displays share logical points across a negative origin
     }
   }
 });
+
+test('window ledge coordinates project with negative virtual desktop origins', () => {
+  const input = {};
+  updatePointerPosition(
+    input,
+    { x: -500, y: 300, originX: -1920, originY: -120, width: 3840, height: 1200, ledge: [-1200, -400, 180] },
+    { innerWidth: 3840, innerHeight: 1200 }
+  );
+  assert.deepEqual(input.ledge, { left: 720, right: 1520, top: 300 });
+  updatePointerPosition(
+    input,
+    { x: -500, y: 300, originX: -1920, originY: -120, width: 3840, height: 1200 },
+    { innerWidth: 3840, innerHeight: 1200 }
+  );
+  assert.equal(input.ledge, null);
+});
+
+test('window bottom projects with multi-monitor offset and fractional scale', () => {
+  const input = {};
+  updatePointerPosition(input, { x: 0, y: 0, originX: -1800, originY: -300, width: 3600, height: 1500,
+    ledge: [-1500, -600, -60, 540] }, { innerWidth: 2400, innerHeight: 1000 });
+  assert.deepEqual(input.ledge, { left: 200, right: 800, top: 160, bottom: 560 });
+});

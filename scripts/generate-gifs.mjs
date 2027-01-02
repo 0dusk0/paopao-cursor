@@ -11,7 +11,7 @@ import {
   evalScrollRoll, evalLongStretch, evalShock, evalSleep,
 } from '../web/engine/paopao_clips.js';
 import { PaopaoRig } from '../web/engine/paopao_rig.js';
-import { hexToRgb01 } from '../web/engine/paopao_catalog.js';
+import { getPaopao, PAOPAO_LIST, hexToRgb01 } from '../web/engine/paopao_catalog.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -55,7 +55,7 @@ function buildNineGridFrame(paopao, u) {
   run.yaw = -56 * DEG2RAD;
   run.fxPhase = u * (isNian ? (1.0 / 2.4) : (isDusk || isWang) ? (1.0 / 2.1) : isSi ? (1.0 / 2.5) : isLing ? (1.0 / 2.2) : 0.45) * 2.0;
 
-  const hopFreq = isSi ? 8.6 : isNian ? 7.8 : (isDusk || isWang) ? 6.4 : 6.8;
+  const hopFreq = getPaopao(paopao).motion.hop;
   const happy = evalHappyHop(u * (TAU * 2.0 / hopFreq), paopao);
   happy.yaw = -34 * DEG2RAD;
   happy.fxPhase = u * (1.0 / 0.75);
@@ -180,9 +180,8 @@ if (!isMainThread) {
   parentPort.postMessage(results, results.map((r) => r.buffer));
 } else {
   const args = process.argv.slice(2);
-  const ALL_PAOPAOS = ['dusk', 'shu', 'nian', 'si', 'ling', 'longnian', 'wang'];
-  const requested = args.filter((a) => ALL_PAOPAOS.includes(a));
-  const paopaos = requested.length ? requested : ALL_PAOPAOS;
+  const requested = args.filter((a) => PAOPAO_LIST.includes(a));
+  const paopaos = requested.length ? requested : PAOPAO_LIST;
   const cellSize = Number(process.env.GIF_CELL || 180);
   const totalFrames = Number(process.env.GIF_FRAMES || 40);
   const fps = Number(process.env.GIF_FPS || 25);

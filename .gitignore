@@ -8,3 +8,5 @@ docs/*.mp4
 *~
 __pycache__/
 *.pyc
+.watermark-tools/
+src-tauri/src/build_meta.rs

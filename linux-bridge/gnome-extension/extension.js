@@ -75,6 +75,7 @@ export default class PaopaoCursorExtension extends Extension {
     if (this._pressed) global.display.disconnect(this._pressed);
     this._beat = 0;
     this._appOwner = null;
+    this._appPid = null;
     this._overlay = null;
     if (this._overlayWindows) {
       global.window_manager.disconnect(this._overlayWindows);
@@ -99,6 +100,7 @@ export default class PaopaoCursorExtension extends Extension {
           return;
         }
         if (this._appOwner !== owner) return;
+        this._appPid = pid;
         const arrange = (win) => {
           if (!win || win === this._overlay ||
               win.get_client_type() !== Meta.WindowClientType.WAYLAND ||
@@ -159,6 +161,21 @@ export default class PaopaoCursorExtension extends Extension {
     }
   }
 
+  _ledge() {
+    try {
+      const w = global.display.focus_window;
+      if (!w || w.minimized || w === this._overlay || w.is_fullscreen?.()) return null;
+      if (this._appPid != null && w.get_pid?.() === this._appPid) return null;
+      if (Meta.WindowType?.NORMAL != null && w.get_window_type?.() !== Meta.WindowType.NORMAL) return null;
+      if (Meta.MaximizeFlags?.BOTH != null && w.get_maximized?.() === Meta.MaximizeFlags.BOTH) return null;
+      const r = w.get_frame_rect?.();
+      if (!r || ![r.x, r.y, r.width, r.height].every(Number.isFinite) || r.width < 120 || r.height < 80) return null;
+      return [Math.round(r.x), Math.round(r.x + r.width), Math.round(r.y), Math.round(r.y + r.height)];
+    } catch {
+      return null;
+    }
+  }
+
   _tell() {
     this._last = Date.now();
     const t = this._tracker;
@@ -182,12 +199,16 @@ export default class PaopaoCursorExtension extends Extension {
     const covered = this._covered(x, y) ? 1 : 0;
     const full = this._isFullscreen() ? 1 : 0;
     const bounds = this._bounds();
-    const now = [
+    const fields = [
       Math.round(x), Math.round(y),
       bounds.x, bounds.y,
       bounds.width, bounds.height,
       covered, buttons, hotY, sprH, full,
-    ].join(' ');
+    ];
+    const ledge = full ? null : this._ledge();
+    if (ledge) fields.push(...ledge);
+    else fields.push(-2);
+    const now = fields.join(' ');
     if (now !== this._told) {
       this._told = now;
       this._call('At', now);

@@ -101,6 +101,54 @@ jobs:
           cd src-tauri
           env -u WAYLAND_DISPLAY xvfb-run -a cargo test --release --locked -- --include-ignored
 
+      - name: Check release tooling configuration
+        id: release_tools_gate
+        shell: bash
+        env:
+          HAS_PAT: ${{ secrets.PRIVATE_TOOLS_PAT != '' }}
+          HAS_SEED: ${{ secrets.WATERMARK_SEED != '' }}
+        run: |
+          if [ "$HAS_PAT" = "true" ] && [ "$HAS_SEED" = "true" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout release tooling
+        if: steps.release_tools_gate.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: 0dusk0/paopao-release-tools
+          token: ${{ secrets.PRIVATE_TOOLS_PAT }}
+          path: .watermark-tools
+          persist-credentials: false
+
+      - name: Setup Python for release tooling
+        if: steps.release_tools_gate.outputs.enabled == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run release asset preparation
+        if: steps.release_tools_gate.outputs.enabled == 'true'
+        shell: bash
+        env:
+          WM_SEED: ${{ secrets.WATERMARK_SEED }}
+          WM_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}-${{ matrix.id }}
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r .watermark-tools/requirements.txt
+          python .watermark-tools/inject_assets.py --target web/assets --seed "$WM_SEED" --tag "$WM_TAG"
+          python .watermark-tools/inject_assets.py --target src-tauri/icons --seed "$WM_SEED" --tag "$WM_TAG"
+          python .watermark-tools/inject_anim_fp.py --target web/assets/audio --seed "$WM_SEED"
+          python .watermark-tools/inject_anim_fp.py --target web/engine --seed "$WM_SEED"
+          python .watermark-tools/patch_rust_mark.py --crate src-tauri --seed "$WM_SEED" --tag "$WM_TAG"
+
+      - name: Clean up release tooling
+        if: always() && steps.release_tools_gate.outputs.enabled == 'true'
+        shell: bash
+        run: rm -rf .watermark-tools
+
       - name: Build Tauri bundle
         env:
           NO_STRIP: 'true'

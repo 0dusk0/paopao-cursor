@@ -64,12 +64,13 @@ extern "C" {
     fn CFRelease(cf: *const c_void);
 }
 
-unsafe fn fullscreen(screen: &Rect) -> bool {
+unsafe fn window_state(screen: &Rect) -> (bool, Option<[f64; 4]>) {
     let list = CGWindowListCopyWindowInfo(1 | 16, 0);
     if list.is_null() {
-        return false;
+        return (false, None);
     }
     let mut full = false;
+    let mut ledge = None;
     for i in 0..CFArrayGetCount(list) {
         let window = CFArrayGetValueAtIndex(list, i);
         let number = |key| {
@@ -98,14 +99,21 @@ unsafe fn fullscreen(screen: &Rect) -> bool {
             && r.y <= screen.y
             && r.x + r.width >= screen.x + screen.width
             && r.y + r.height >= screen.y + screen.height;
+        if !full
+            && r.width >= 120.0
+            && r.height >= 80.0
+            && (r.y > screen.y + 20.0 || r.width < screen.width - 10.0)
+        {
+            ledge = Some([r.x, r.x + r.width, r.y, r.y + r.height]);
+        }
         break;
     }
     CFRelease(list);
-    full
+    (full, ledge)
 }
 
 thread_local! {
-    static FULL: std::cell::Cell<Option<(Instant, Rect, bool)>> = const { std::cell::Cell::new(None) };
+    static FULL: std::cell::Cell<Option<(Instant, Rect, bool, Option<[f64; 4]>)>> = const { std::cell::Cell::new(None) };
 }
 
 fn displays() -> Vec<Rect> {
@@ -160,15 +168,15 @@ fn sample(screens: &[Rect]) -> Option<PointerPayload> {
         let screen = screens.iter().find(|r| {
             pt.x >= r.x && pt.x < r.x + r.width && pt.y >= r.y && pt.y < r.y + r.height
         })?;
-        let full = FULL.with(|cache| {
-            if let Some((time, previous, full)) = cache.get() {
+        let (full, ledge) = FULL.with(|cache| {
+            if let Some((time, previous, full, ledge)) = cache.get() {
                 if previous == *screen && time.elapsed() < Duration::from_millis(250) {
-                    return full;
+                    return (full, ledge);
                 }
             }
-            let full = fullscreen(screen);
-            cache.set(Some((Instant::now(), *screen, full)));
-            full
+            let (full, ledge) = window_state(screen);
+            cache.set(Some((Instant::now(), *screen, full, ledge)));
+            (full, ledge)
         });
         let mut buttons = 0u32;
         if CGEventSourceButtonState(1, 0) {
@@ -194,6 +202,7 @@ fn sample(screens: &[Rect]) -> Option<PointerPayload> {
             fullscreen: full,
             busy: false,
             dpr: 1.0,
+            ledge,
         })
     }
 }

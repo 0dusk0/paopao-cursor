@@ -7,12 +7,16 @@ import { PaopaoWebGLRenderer } from '../engine/paopao_rig_gl.js';
 import { PaopaoController } from '../engine/paopao_controller.js';
 import { PaopaoAudioEngine } from '../engine/audio_engine.js';
 import { ClickMark } from '../engine/click_mark.js';
+import { AmbientFx, isLateNight } from '../engine/ambient_fx.js';
 import { PAOPAO_LIST, getPaopao } from '../engine/paopao_catalog.js';
 import { createSettingsStore } from './settings_store.js';
 
 const store = createSettingsStore();
 const paopaoCanvas = document.getElementById('paopao');
 const markCanvas = document.getElementById('mark');
+const fxCanvas = document.getElementById('fx');
+const fxCtx = fxCanvas?.getContext?.('2d') || null;
+const ambientFx = new AmbientFx();
 const canvases = [paopaoCanvas];
 const renderers = new Map();
 const lastReady = new WeakMap();
@@ -33,6 +37,8 @@ function hideMembers() {
   for (const renderer of renderers.values()) {
     if (renderer) renderer.canvas.style.opacity = '0';
   }
+  ambientFx.clear();
+  if (fxCanvas) fxCanvas.style.opacity = '0';
 }
 const markCtx = markCanvas.getContext('2d');
 
@@ -227,10 +233,11 @@ if (isTauri) {
     if (!p) return;
     const { cursorX, cursorY } = input;
     updatePointerPosition(input, p, window);
+    const ledgeChanged = JSON.stringify(p.ledge || null) !== JSON.stringify(lastPointer?.ledge || null);
     if (!lastPointer || cursorX !== input.cursorX || cursorY !== input.cursorY ||
         p.buttons !== lastPointer.buttons || p.wheel || p.busy !== lastPointer.busy ||
         p.textCursor !== lastPointer.textCursor || p.covered !== lastPointer.covered ||
-        p.fullscreen !== lastPointer.fullscreen) budget.wake();
+        p.fullscreen !== lastPointer.fullscreen || ledgeChanged) budget.wake();
     const geometryChanged = lastPointer && (lastPointer.originX !== p.originX || lastPointer.originY !== p.originY ||
       lastPointer.width !== p.width || lastPointer.height !== p.height);
     lastPointer = p;
@@ -405,6 +412,7 @@ function renderFrame(nowMs) {
     boxSizePx: cssSize,
     speedMode: cfg.speedMode,
     offActions: cfg.off,
+    lateNight: isLateNight(),
     bounds: getBounds(),
   };
   const steps = Math.ceil(dt / 0.05);
@@ -414,9 +422,19 @@ function renderFrame(nowMs) {
     input.leftClicked = input.rightClicked = input.middleClicked = false;
     input.scrollDelta -= Math.max(-2, Math.min(2, input.scrollDelta));
   }
-  if (!hidden && Math.abs(targetOp - curOpacity) < 0.01 && nowMs - lastClickMs > 130) {
+  if (hidden) {
+    ambientFx.clear();
+  } else {
+    ambientFx.sampleTeam(members, dt, cfg.footprints, cssSize, cfg.footprintStyle);
+    ambientFx.step(dt);
+  }
+  if (!hidden && !ambientFx.activeCount && Math.abs(targetOp - curOpacity) < 0.01 && nowMs - lastClickMs > 130) {
     budget.update(nowMs, team.controllers);
   } else budget.wake();
+
+  drawFxLayer(fxCanvas, fxCtx, ambientFx.footprintBounds(), (ctx, dpr, ox, oy) => {
+    ambientFx.drawFootprints(ctx, dpr, curOpacity, ox, oy);
+  });
 
   audio.syncTeamLoops(members);
   while (canvases.length > members.length) {
@@ -435,6 +453,34 @@ function renderFrame(nowMs) {
     canvases.push(canvas);
   }
   members.forEach((out, i) => drawMember(canvases[i], out, cfg, cssSize));
+}
+
+function drawFxLayer(canvas, ctx, bounds, draw) {
+  if (!canvas || !ctx || !ctx.save) return;
+  if (!bounds.count || curOpacity < 0.01) {
+    canvas.style.opacity = '0';
+    return;
+  }
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const left = Math.max(0, Math.floor(bounds.minX));
+  const top = Math.max(0, Math.floor(bounds.minY));
+  const right = Math.min(window.innerWidth, Math.ceil(bounds.maxX));
+  const bottom = Math.min(window.innerHeight, Math.ceil(bounds.maxY));
+  const cssW = Math.max(1, right - left);
+  const cssH = Math.max(1, bottom - top);
+  const pxW = Math.round(cssW * dpr);
+  const pxH = Math.round(cssH * dpr);
+  if (canvas.width !== pxW || canvas.height !== pxH) {
+    canvas.width = pxW;
+    canvas.height = pxH;
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, pxW, pxH);
+  draw(ctx, dpr, left, top);
+  canvas.style.opacity = '1';
+  canvas.style.width = `${cssW}px`;
+  canvas.style.height = `${cssH}px`;
+  canvas.style.transform = `translate3d(${left}px, ${top}px, 0)`;
 }
 
 function drawMember(paopaoCanvas, out, cfg, cssSize) {

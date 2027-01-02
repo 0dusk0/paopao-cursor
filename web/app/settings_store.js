@@ -2,11 +2,20 @@ import { PAOPAO_LIST } from '../engine/paopao_catalog.js';
 
 const STORAGE_KEY = 'paopao-cursor:v1';
 const SENDER_ID = Math.random().toString(36).slice(2);
-const ALL_ACTIONS = ['click', 'drag', 'scroll', 'shake', 'purr', 'rest', 'stretch', 'busy'];
+const ALL_ACTIONS = ['click', 'drag', 'scroll', 'shake', 'purr', 'rest', 'stretch', 'busy', 'social'];
 const HEX_RE = /^#[0-9a-f]{6}$/i;
 
 export const TEAM_ACTIONS = ['auto', 'idle', 'walk', 'run', 'happyHop', 'sleep', 'loading'];
-export const TEAM_MODES = { inherit: '随队', follow: '跟随', roam: '散步', stationary: '停驻' };
+export const TEAM_MODES = { inherit: '随队', follow: '跟随', roam: '散步', stationary: '停驻', perch: '趴窗口栏' };
+export const FOOTPRINT_STYLES = {
+  auto: '跟随角色',
+  dusk: '青绿墨点',
+  shu: '嫩绿小芽',
+  nian: '朱红火星',
+  si: '浅蓝花点',
+  ling: '清酒涟漪',
+  wang: '黑白棋子',
+};
 
 export const ACTION_META = [
   { id: 'click',   label: '点击扑跳' },
@@ -17,6 +26,7 @@ export const ACTION_META = [
   { id: 'shake',   label: '晃动眩晕' },
   { id: 'rest',    label: '自动休眠' },
   { id: 'busy',    label: '忙碌转轮' },
+  { id: 'social',  label: '兄妹互动' },
 ];
 
 function validHex(v) {
@@ -54,7 +64,9 @@ export function normalizeSettings(raw = {}) {
     outlineScale: Number.isFinite(Number(raw.outlineScale)) ? Math.min(2.0, Math.max(0, Number(raw.outlineScale))) : 1.0,
     lit: raw.lit !== false,
     stickerBorder: raw.stickerBorder !== false,
-    behaviorMode: ['follow', 'roam', 'stationary'].includes(raw.behaviorMode) ? raw.behaviorMode : 'follow',
+    footprints: raw.footprints === true,
+    footprintStyle: Object.hasOwn(FOOTPRINT_STYLES, raw.footprintStyle) ? raw.footprintStyle : 'auto',
+    behaviorMode: ['follow', 'roam', 'stationary', 'perch'].includes(raw.behaviorMode) ? raw.behaviorMode : 'follow',
     followDistPx: Math.min(340, Math.max(36, Math.round(Number(raw.followDistPx) || 56))),
     speedMode: raw.speedMode === 'normal' ? 'normal' : 'turbo',
     fpsCap: [30, 60, 120].includes(Number(raw.fpsCap)) ? Number(raw.fpsCap) : 60,

@@ -68,9 +68,8 @@ function writePNG(filePath, width, height, rgba) {
 
 const args = process.argv.slice(2);
 const onlyIcons = args.includes('--icons-only');
-const ALL_PAOPAOS = ['dusk', 'shu', 'nian', 'si', 'ling', 'longnian', 'wang'];
-const requestedPaopaos = args.filter((a) => ALL_PAOPAOS.includes(a));
-const paopaos = requestedPaopaos.length ? requestedPaopaos : ALL_PAOPAOS;
+const requestedPaopaos = args.filter((a) => PAOPAO_LIST.includes(a));
+const paopaos = requestedPaopaos.length ? requestedPaopaos : PAOPAO_LIST;
 const cellSize = Number(process.env.CELL_SIZE || 240);
 
 if (args.includes('--thumbnails-only')) {
