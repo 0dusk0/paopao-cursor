@@ -6,6 +6,7 @@ const DARK_HALO = '#222428';
 export const MARK_COLOURS = [
   '#148495', '#2835A8', '#CD2620', '#5DA6EC',
   '#2B2B2E', '#E2711D', '#2E9150', '#7650C9',
+  '#6684C4', '#C9933B',
 ];
 
 function drawDragonPaw(ctx, x, y, size, press, ink) {

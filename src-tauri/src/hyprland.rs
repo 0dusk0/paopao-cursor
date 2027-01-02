@@ -140,29 +140,33 @@ fn sample(path: PathBuf, tx: Sender) {
     let mut next_check = Instant::now();
     let mut last_move = Instant::now();
     while !tx.is_closed() {
+        let start = Instant::now();
         let cursor = query::<Cursor>(&path, b"j/cursorpos").ok();
         // Publish the first position before waiting on a second IPC round trip.
-        if cursor.is_some() && matches!(last, Some(Some(_))) && Instant::now() >= next_check {
+        let refresh = cursor.is_some() && matches!(last, Some(Some(_))) && start >= next_check;
+        if refresh {
             fullscreen =
                 query::<Workspace>(&path, b"j/activeworkspace").is_ok_and(|ws| ws.hasfullscreen);
             next_check = Instant::now() + Duration::from_millis(250);
         }
         let current = cursor.map(|p| (p, fullscreen));
         if Some(current) != last {
+            last_move = Instant::now();
+        }
+        if Some(current) != last || refresh {
             if tx.blocking_send(Event::Position(current)).is_err() {
                 break;
             }
             last = Some(current);
-            last_move = Instant::now();
         }
         let delay = if cursor.is_none() {
             500
         } else if last_move.elapsed().as_secs() >= 1 {
             40
         } else {
-            16
+            8
         };
-        std::thread::sleep(Duration::from_millis(delay));
+        std::thread::sleep(Duration::from_millis(delay).saturating_sub(start.elapsed()));
     }
 }
 
@@ -214,8 +218,8 @@ pub fn attach(
                 continue;
             };
             // Both GDK monitor geometry and cursorpos use logical coordinates.
-            let Some(mon) = display.monitor_at_point(pos.x.floor() as i32, pos.y.floor() as i32)
-            else {
+            let [x, y] = shared.dock.lock().unwrap().unwrap_or([pos.x, pos.y]);
+            let Some(mon) = display.monitor_at_point(x.floor() as i32, y.floor() as i32) else {
                 continue;
             };
             let rect = mon.geometry();

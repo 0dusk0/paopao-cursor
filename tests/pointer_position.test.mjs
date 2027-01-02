@@ -16,3 +16,16 @@ test('without screen bounds use the pointer backend scale before the viewport sc
   updatePointerPosition(input, { x: 100, y: 60, dpr: 1.25 }, { devicePixelRatio: 2 });
   assert.deepEqual(input, { cursorX: 80, cursorY: 48 });
 });
+
+test('Retina and external displays share logical points across a negative origin', () => {
+  const desktop = { originX: -1440, originY: -120, width: 3360, height: 1200 };
+  const input = {};
+  for (const devicePixelRatio of [1, 2]) {
+    for (const x of [-1440, -1, 0, 1919]) {
+      updatePointerPosition(input, { ...desktop, x, y: 200, dpr: 1 },
+        { innerWidth: 3360, innerHeight: 1200, devicePixelRatio });
+      assert.equal(input.cursorX, x + 1440);
+      assert.equal(input.cursorY, 320);
+    }
+  }
+});

@@ -1,11 +1,15 @@
+import { PaopaoAudioEngine } from '../web/engine/audio_engine.js';
+import { getPaopao } from '../web/engine/paopao_catalog.js';
+import { restPose } from '../web/engine/paopao_pose.js';
+import { renderPaopaoCPU } from '../web/engine/paopao_rig_cpu.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeSettings } from '../web/app/settings_store.js';
-import { PaopaoController } from '../web/engine/paopao_controller.js';
-import { PaopaoTeam } from '../web/engine/paopao_team.js';
+import { PaopaoController, spineAxis } from '../web/engine/paopao_controller.js';
+import { PaopaoTeam, depthOrder, capsuleDelta } from '../web/engine/paopao_team.js';
 import { preparePaopaoFrame, add3, matMulV, sub3, norm3, mul3s } from '../web/engine/paopao_frame.js';
 import { CLIPS } from '../web/engine/paopao_clips.js';
-import { evalBody, sdCap } from '../web/engine/body_sdf.js';
+import { evalBody, sdCap, spineOffset } from '../web/engine/body_sdf.js';
 
 const bounds = { minX: 80, minY: 120, maxX: 1220, maxY: 760 };
 
@@ -15,7 +19,7 @@ test('single-pet settings migrate and team preferences survive shrinking', () =>
   assert.equal(old.team[0].paopao, 'si');
   const cfg = normalizeSettings({ teamCount: 90, team: [null, { mode: 'bad', action: 'bad' },
     { paopao: 'si', action: 'sleep', mode: 'stationary' }] });
-  assert.equal(cfg.teamCount, 5);
+  assert.equal(cfg.teamCount, 7);
   assert.equal(cfg.team[1].action, 'auto');
   assert.equal(cfg.team[1].mode, 'inherit');
   assert.deepEqual(normalizeSettings({ ...cfg, teamCount: 1 }).team, cfg.team);
@@ -44,7 +48,7 @@ test('four controllers settle separately and support independent actions and par
 });
 
 test('twisted tag edges clear the body at normal and extreme swings', () => {
-  for (const [paopao, length, width] of [['dusk',.41,.072],['shu',.456,.07],['nian',.376,.066],['si',.37,.068]]) {
+  for (const [paopao, length, width] of [['dusk',.41,.072],['shu',.456,.07],['nian',.376,.066],['si',.37,.068],['wang',.44,.082]]) {
     for (const clip of Object.values(CLIPS)) {
       for (const t of [0,.25,.5,.75]) {
         for (const swing of [null,-1,1]) {
@@ -251,5 +255,140 @@ test('Ling wears the loop at the tail root with the cord tied to its rim', () =>
     const tie = sub3(f.linkCordCap.a, f.leftCordCenter);
     assert.ok(Math.abs(Math.hypot(...tie) - .197) < 1e-6);
     assert.ok(Math.abs(f.leftCordBasis[1].reduce((sum,x,k) => sum + x*tie[k], 0)) < 1e-6);
+  }
+});
+
+test('Long Nian prepares cleanly across all clips with elongated bolster body and 3 crown spikes', () => {
+  for (const clip of Object.values(CLIPS)) {
+    for (const t of [0, 0.25, 0.5, 0.75]) {
+      const f = preparePaopaoFrame(clip.pose(t, 'longnian'), { paopao: 'longnian' });
+      assert.equal(f.paopaoIdx, 5);
+      assert.equal(f.isLongNian, true);
+      assert.equal(f.numSpikes, 3);
+      assert.equal(f.partPadRad[2], 0);
+      assert.equal(f.partPadRad[6], 0);
+      assert.ok(Number.isFinite(evalBody(f, 0, 0.47, 0)), clip.en);
+    }
+  }
+});
+
+test('Wang prepares cleanly across all clips with left-horn Go beads, tail strap, and 3 golden dorsal spikes', () => {
+  for (const clip of Object.values(CLIPS)) {
+    for (const t of [0, 0.25, 0.5, 0.75]) {
+      const f = preparePaopaoFrame(clip.pose(t, 'wang'), { paopao: 'wang' });
+      assert.equal(f.paopaoIdx, 6);
+      assert.equal(f.isWang, true);
+      assert.equal(f.numSpikes, 3);
+      assert.ok(f.rightBeadCenter[0] > 0.2, clip.en + ' bead ring on left horn');
+      assert.ok(f.leftCordCenter[2] < -0.2, clip.en + ' tail strap near rump');
+      assert.ok(Number.isFinite(evalBody(f, 0, 0.47, 0)), clip.en);
+    }
+  }
+});
+
+test('depth order changes on crossing without changing slot identity', () => {
+  const a = { y: 101 }, b = { y: 90 };
+  const slots = [a, b];
+  assert.deepEqual(depthOrder(slots), [b, a]);
+  assert.equal(slots[0], a);
+  a.y = 88;
+  assert.deepEqual(depthOrder(slots), [a, b]);
+});
+
+for (const hz of [30, 60, 120]) {
+  test('five local demo clocks stagger by 80 ms at ' + hz + ' Hz', () => {
+    const team = new PaopaoTeam(new PaopaoController());
+    const cfg = { ...normalizeSettings({ teamCount: 5, behaviorMode: 'stationary' }), bounds };
+    const voice = [];
+    team.on('voice', e => voice.push(e.paopao));
+    team.triggerDemo('happyHop', 2.6);
+    for (let i = 1; i <= hz; i++) {
+      const members = team.update(1 / hz, { cursorX: 200, cursorY: 200 }, cfg);
+      for (const [j, m] of members.entries()) {
+        const elapsed = i / hz - j * 0.08;
+        assert.equal(m.state === 'happyHop', elapsed >= -1e-9);
+        if (elapsed >= 0) assert.ok(Math.abs(2.6 - team.controllers[j]._demoTimer - elapsed) < 1e-8);
+      }
+    }
+    assert.deepEqual(voice, cfg.team.slice(0, 5).map(m => m.paopao));
+    team.triggerDemo('sleep');
+    for (let i = 0; i < hz * 4; i++) team.update(1 / hz, { cursorX: 0, cursorY: 0 }, cfg);
+    assert.ok(team.controllers.every(c => c.activeClip === 'sleep'));
+  });
+
+  test('seven mixed characters clear the projected spine on reversal at ' + hz + ' Hz', () => {
+    const team = new PaopaoTeam(new PaopaoController(640, 420));
+    const boxSizePx = 140;
+    const cfg = { ...normalizeSettings({ teamCount: 7 }), bounds, boxSizePx };
+    let maxBend = 0;
+    for (let i = 0; i < hz * 6; i++) {
+      const group = team.update(1 / hz, { cursorX: (Math.floor(i / hz) % 2) ? 95 : 1210, cursorY: 400 }, cfg);
+      const body = group[5];
+      const axis = spineAxis(body.pose.yaw, boxSizePx);
+      maxBend = Math.max(maxBend, Math.abs(body.pose.spineBend));
+      for (const m of group) {
+        if (m === body) continue;
+        const dx = m.x - body.x, dy = m.y - body.y;
+        const t = Math.max(-1, Math.min(1, (dx * axis.x + dy * axis.y) / (axis.x ** 2 + axis.y ** 2)));
+        const clearance = Math.hypot(dx - axis.x * t, dy - axis.y * t);
+        assert.ok(clearance >= (0.55 + Math.abs(body.pose.spineBend) * 0.14) * boxSizePx - 0.3, i + ' ' + clearance);
+      }
+    }
+    assert.ok(maxBend > 0.1 && maxBend <= 0.38);
+  });
+}
+
+test('audio follows the current slot identity and only the highest priority loop', () => {
+  const team = new PaopaoTeam(new PaopaoController());
+  const cfg = { ...normalizeSettings({ teamCount: 2, behaviorMode: 'roam' }), bounds };
+  const audio = new PaopaoAudioEngine();
+  const events = [];
+  audio.enabled = true;
+  audio.playOneShot = (key, opts) => events.push([key, opts.rate]);
+  team.on('voice', e => audio.playVoice(e.loud, e.paopao));
+  team.update(1 / 60, { cursorX: 0, cursorY: 0 }, cfg);
+  cfg.team[1].paopao = 'wang';
+  const c = team.controllers[1];
+  for (let i = 0; i < 12; i++) {
+    team.update(1 / 60, { cursorX: c.posX + (i % 2 ? 5 : -5), cursorY: c.posY }, cfg);
+  }
+  assert.equal(events.length, 1);
+  assert.equal(events[0][1], getPaopao('wang').voice.pitch);
+  assert.ok(getPaopao('wang').voice.soft.includes(events[0][0]));
+  audio.syncLoop = (...args) => events.push(args);
+  audio.syncTeamLoops([{ state: 'sleep' }, { state: 'happyHop' }, { state: 'scrollRoll', paopao: 'si' }]);
+  assert.deepEqual(events.slice(1), [['scrollRoll', 'si']]);
+});
+
+test('crossing and parallel spines use segment distances', () => {
+  const a = { x: 8, y: 0 }, b = { x: 0, y: 6 };
+  assert.deepEqual(capsuleDelta(4, 3, a, b), { dx: 0, dy: 0 });
+  assert.deepEqual(capsuleDelta(4, 3, a, a), { dx: 0, dy: 3 });
+  assert.deepEqual(capsuleDelta(18, 0, a, a), { dx: 2, dy: 0 });
+});
+
+test('both bend limits keep spine, paws and dorsal roots attached and silhouette in frame', () => {
+  const size = 128;
+  for (const spineBend of [-0.38, 0.38]) {
+    for (const yaw of [0, Math.PI / 2, -Math.PI / 2, Math.PI]) {
+      const pose = { ...restPose(), spineBend, yaw };
+      const opts = { paopao: 'longnian', width: size, height: size, groundShadow: false };
+      const f = preparePaopaoFrame(pose, opts);
+      for (const p of [f.pHead, f.pMid, f.pRump, f.pTailTip]) {
+        assert.ok(Math.abs(p[0] - spineOffset(spineBend, p[2])) < 1e-8);
+        assert.ok(evalBody(f, ...p) < 0);
+      }
+      for (const [i, p] of f.footC.entries()) {
+        assert.ok(Math.abs(p[0] - spineOffset(spineBend, p[2]) - (i % 2 ? -1 : 1) * (i < 2 ? 0.31 : 0.29)) < 1e-8);
+      }
+      for (let i = 0; i < 14; i++) {
+        const t = (i + 0.5) / 14, z = 0.56 - t * 1.82;
+        assert.ok(evalBody(f, spineOffset(spineBend, z), 0.85 - t * 0.085, z) < 0);
+      }
+      const pixels = renderPaopaoCPU(pose, opts);
+      for (let i = 0; i < size; i++) {
+        for (const j of [i, size * (size - 1) + i, size * i, size * i + size - 1]) assert.equal(pixels[4 * j + 3], 0);
+      }
+    }
   }
 });

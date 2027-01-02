@@ -1,4 +1,4 @@
-import { evalBody } from './body_sdf.js';
+import { evalBody, spineOffset } from './body_sdf.js';
 import { DEG2RAD, PI, clamp, lerp, smoothstep } from './paopao_pose.js';
 import { getPaopao, deriveShadingTriad, hexToRgb01 } from './paopao_catalog.js';
 
@@ -89,6 +89,8 @@ export function preparePaopaoFrame(pose, opts = {}) {
   const isNian = paopaoIdx === 2;
   const isSi   = paopaoIdx === 3;
   const isLing = paopaoIdx === 4;
+  const isLongNian = paopaoIdx === 5;
+  const isWang = paopaoIdx === 6;
 
   const width = Math.max(16, Math.round(opts.width || 204));
   const height = Math.max(16, Math.round(opts.height || 204));
@@ -103,14 +105,14 @@ export function preparePaopaoFrame(pose, opts = {}) {
 
   const longAmt = clamp(pose.stretchAmt || 0, 0, 1);
 
-  const unitFactor = (isShu || isSi) ? 0.345 : 0.32;
+  const unitFactor = isLongNian ? 0.225 : (isShu || isSi) ? 0.345 : 0.32;
   let baseUnit = Math.min(width, height) * unitFactor * scale;
-  if (longAmt > 0.01) baseUnit *= lerp(1.0, 0.75, longAmt);
+  if (longAmt > 0.01) baseUnit *= lerp(1.0, isLongNian ? 0.78 : 0.75, longAmt);
   const pxPerUnit = Math.max(16.0, baseUnit);
   const invPxPerUnit = 1.0 / pxPerUnit;
 
   const centerX = width * 0.50 + (opts.subpixelX || 0);
-  const centerY = height * lerp(0.69, 0.81, longAmt) + (opts.subpixelY || 0);
+  const centerY = height * lerp(isLongNian ? 0.66 : 0.69, isLongNian ? 0.83 : 0.81, longAmt) + (opts.subpixelY || 0);
 
   const elev = cameraElevDeg * DEG2RAD;
   const camRot = matRotX(elev);
@@ -134,37 +136,49 @@ export function preparePaopaoFrame(pose, opts = {}) {
 
   const wag = pose.tailWag || 0;
   const tLift = pose.tailLift || 0;
-  const headRad = isSi ? [0.542, 0.486, 0.494] : [0.522, 0.470, 0.486];
-  const p0Norm = isSi ? [0, 0.49, 0.19] : [0, 0.48, 0.22];
-  const p1Norm = isSi ? [0, 0.48, -0.05] : [0, 0.47, -0.05];
+  const headRad = isSi ? [0.542, 0.486, 0.494] : isLongNian ? [0.538, 0.490, 0.485] : [0.522, 0.470, 0.486];
+  const p0Norm = isSi ? [0, 0.49, 0.19] : isLongNian ? [0, 0.475, 0.96] : [0, 0.48, 0.22];
+  const p1Norm = isSi ? [0, 0.48, -0.05] : isLongNian ? [0, 0.455, 0.00] : [0, 0.47, -0.05];
   const p2Norm = isSi
     ? [wag * 0.12, 0.45 + tLift * 0.08, -0.30]
-    : [wag * 0.12, 0.44 + tLift * 0.07, -0.35];
+    : isLongNian
+      ? [wag * 0.095, 0.442 + tLift * 0.025, -1.26]
+      : [wag * 0.12, 0.44 + tLift * 0.07, -0.35];
   const p3Norm = isSi
     ? [wag * 0.27, 0.50 + tLift * 0.22, -0.58]
-    : [wag * 0.28, 0.48 + tLift * 0.20, -0.65];
+    : isLongNian
+      ? [wag * 0.42, 0.950 + tLift * 0.22, -1.54]
+      : [wag * 0.28, 0.48 + tLift * 0.20, -0.65];
 
-  const p0Long = [0, 1.46, 0.14];
-  const p1Long = [0, 0.92, 0.10];
-  const p2Long = [wag * 0.08, 0.41, -0.02];
-  const p3Long = [wag * 0.24, 0.28 + tLift * 0.12, -0.54];
+  const p0Long = isLongNian ? [0, 1.88, 0.22] : [0, 1.46, 0.14];
+  const p1Long = isLongNian ? [0, 1.14, 0.06] : [0, 0.92, 0.10];
+  const p2Long = isLongNian ? [wag * 0.08, 0.44, -0.26] : [wag * 0.08, 0.41, -0.02];
+  const p3Long = isLongNian ? [wag * 0.24, 0.44 + tLift * 0.12, -0.78] : [wag * 0.24, 0.28 + tLift * 0.12, -0.54];
 
-  const pHead = lerp3(p0Norm, p0Long, longAmt);
-  const pMid = lerp3(p1Norm, p1Long, longAmt);
-  const pRump = lerp3(p2Norm, p2Long, longAmt);
-  const pTailTip = lerp3(p3Norm, p3Long, longAmt);
+  const spineBend = isLongNian ? clamp(pose.spineBend || 0, -0.38, 0.38) * (1 - longAmt) : 0;
+  const bendPoint = p => spineBend ? [p[0] + spineOffset(spineBend, p[2]), p[1], p[2]] : p;
+  const restHead = lerp3(p0Norm, p0Long, longAmt);
+  const pHead = bendPoint(restHead);
+  const restMid = lerp3(p1Norm, p1Long, longAmt);
+  const restRump = lerp3(p2Norm, p2Long, longAmt);
+  const restTail = lerp3(p3Norm, p3Long, longAmt);
+  const pMid = bendPoint(restMid);
+  const pRump = bendPoint(restRump);
+  const pTailTip = bendPoint(restTail);
 
   let waistCos = 1.0, waistSin = 0.0;
   if (longAmt > 1e-4) {
-    const spZ = lerp(0.30, 0.12, longAmt);
-    const spY = lerp(0.03, 0.51, longAmt);
-    const waistRot = Math.atan2(spY, spZ) - Math.atan2(0.03, 0.30);
+    const spZ = isLongNian ? lerp(0.96, 0.16, longAmt) : lerp(0.30, 0.12, longAmt);
+    const spY = isLongNian ? lerp(0.01, 0.74, longAmt) : lerp(0.03, 0.51, longAmt);
+    const baseRot = isLongNian ? Math.atan2(0.01, 0.96) : Math.atan2(0.03, 0.30);
+    const waistRot = Math.atan2(spY, spZ) - baseRot;
     waistCos = Math.cos(waistRot);
     waistSin = Math.sin(waistRot);
   }
 
   const hw = pose.hornWiggle || 0;
-  const hOff = add3(sub3(pHead, p0Norm), [0, isSi ? 0.034 : 0.026, isSi ? -0.035 : -0.022]);
+  const hRefNorm = isLongNian ? [0, 0.48, 0.22] : p0Norm;
+  const hOff = add3(sub3(pHead, hRefNorm), [0, isSi ? 0.034 : 0.026, isSi ? -0.035 : -0.022]);
   let hornBaseL, hornMidL, hornTipL, hornFwdL;
   let hornBaseR, hornMidR, hornTipR, hornFwdR;
   let hornCapsL, hornCapsR, hornForkK;
@@ -190,7 +204,7 @@ export function preparePaopaoFrame(pose, opts = {}) {
       makeCapsule(hornMidR, hornTipR, 0.122, 0.038),
       makeCapsule(lerp3(hornBaseR, hornMidR, 0.18), hornFwdR, 0.136, 0.036),
     ];
-  } else if (isNian) {
+  } else if (isNian || isLongNian) {
     hornBaseL = add3(hOff, [ 0.25, 0.72, 0.26]);
     hornMidL  = add3(hOff, [ 0.42 + hw * 0.14, 0.93, 0.16]);
     hornTipL  = add3(hOff, [ 0.54 + hw * 0.24, 1.14, 0.06]);
@@ -254,6 +268,27 @@ export function preparePaopaoFrame(pose, opts = {}) {
       makeCapsule(hornMidR, hornTipR, 0.126, 0.042),
       makeCapsule(lerp3(hornBaseR, hornMidR, 0.22), hornFwdR, 0.138, 0.044),
     ];
+  } else if (isWang) {
+    hornBaseL = add3(hOff, [ 0.25, 0.71, 0.24]);
+    hornMidL  = add3(hOff, [ 0.44 + hw * 0.14, 0.92, 0.14]);
+    hornTipL  = add3(hOff, [ 0.59 + hw * 0.22, 1.15, 0.03]);
+    hornFwdL  = add3(hOff, [ 0.46 + hw * 0.11, 0.87, 0.47]);
+
+    hornBaseR = add3(hOff, [-0.25, 0.71, 0.24]);
+    hornMidR  = add3(hOff, [-0.44 + hw * 0.14, 0.92, 0.14]);
+    hornTipR  = add3(hOff, [-0.59 + hw * 0.22, 1.15, 0.03]);
+    hornFwdR  = add3(hOff, [-0.46 + hw * 0.11, 0.87, 0.47]);
+    hornForkK = 0.048;
+    hornCapsL = [
+      makeCapsule(hornBaseL, hornMidL, 0.172, 0.124),
+      makeCapsule(hornMidL, hornTipL, 0.124, 0.042),
+      makeCapsule(lerp3(hornBaseL, hornMidL, 0.34), hornFwdL, 0.134, 0.044),
+    ];
+    hornCapsR = [
+      makeCapsule(hornBaseR, hornMidR, 0.172, 0.124),
+      makeCapsule(hornMidR, hornTipR, 0.124, 0.042),
+      makeCapsule(lerp3(hornBaseR, hornMidR, 0.34), hornFwdR, 0.134, 0.044),
+    ];
   } else {
     hornBaseL = add3(hOff, [ 0.24, 0.74, 0.28]);
     hornMidL  = add3(hOff, [ 0.41 + hw * 0.15, 0.94, 0.24]);
@@ -283,19 +318,21 @@ export function preparePaopaoFrame(pose, opts = {}) {
 
   const beadJiggle  = clamp(pose.beadJiggle  || 0, 0.0, 0.075);
 
-  // Si wears the loop around the lower horn, below the fork.
+  // Si wears the loop around the lower horn, below the fork; Wang wears Go beads around the left horn base.
   const rHornDir = norm3(sub3(hornMidR, hornBaseR));
-  const rTiltAxis = norm3(add3(rHornDir, [charmSwingX * 0.10, 0, -charmSwingZ * 0.08]));
-  const rightBeadBasis = basisFromAxis(rTiltAxis, [0, 0, 1]);
-  const rightBeadCenter = add3(hornBaseR, mul3s(rHornDir, (isSi ? 0.185 : 0.172) + beadJiggle));
-
   const lHornDir = norm3(sub3(hornMidL, hornBaseL));
+  const beadHornDir = isWang ? lHornDir : rHornDir;
+  const beadHornBase = isWang ? hornBaseL : hornBaseR;
+  const rTiltAxis = norm3(add3(beadHornDir, [charmSwingX * (isWang ? 0.08 : 0.10), 0, -charmSwingZ * (isWang ? 0.06 : 0.08)]));
+  const rightBeadBasis = basisFromAxis(rTiltAxis, [0, 0, 1]);
+  const rightBeadCenter = add3(beadHornBase, mul3s(beadHornDir, (isWang ? 0.115 : isSi ? 0.185 : 0.172) + beadJiggle * (isWang ? 0.65 : 1.0)));
+
   let leftCordBasis = basisFromAxis(lHornDir, [0, 0, 1]);
   let leftCordCenter = add3(hornBaseL, mul3s(lHornDir, isDusk ? 0.176 : 0.175));
 
   const minOut = lerp(isShu ? 0.28 : isSi ? 0.24 : 0.22, 0.14, longAmt);
-  const restOut = isShu ? 0.42 : isSi ? 0.34 : isDusk ? 0.30 : 0.30;
-  const restBack = isShu ? 0.24 : isSi ? 0.06 : 0.07;
+  const restOut = isShu ? 0.42 : isSi ? 0.34 : isWang ? 0.26 : isDusk ? 0.30 : 0.30;
+  const restBack = isShu ? 0.24 : isSi ? 0.06 : isWang ? 0.04 : 0.07;
   const swayOut = clamp(lerp(restOut, 0.20, longAmt) + charmSwingX * 0.72, minOut, 1.15);
   const swayBack = clamp(restBack + charmSwingZ, -0.75, 1.12);
 
@@ -307,7 +344,7 @@ export function preparePaopaoFrame(pose, opts = {}) {
   const tagWidthZ0 = norm3(cross3(tagDown, [1, 0, 0]));
   const tagNormal0 = norm3(cross3(tagWidthZ0, tagDown));
 
-  const baseYaw = isDusk ? 0.34 : isSi ? 0.38 : isNian ? 0.30 : 0.08;
+  const baseYaw = isDusk ? 0.34 : isSi ? 0.38 : isNian ? 0.30 : isWang ? 0.26 : 0.08;
   const twistAng = baseYaw + charmTwist * 0.65;
   const ct = Math.cos(twistAng), st = Math.sin(twistAng);
   const tagNormal = norm3(add3(mul3s(tagNormal0, ct), mul3s(tagWidthZ0, st)));
@@ -334,6 +371,11 @@ export function preparePaopaoFrame(pose, opts = {}) {
     leftTagAnchor = add3(beadCenter, mul3s(tagDown, 0.110));
     linkCordCap = makeCapsule(beadCenter, add3(leftTagAnchor, mul3s(tagDown, 0.020)), 0.022, 0.018);
     knotCap = makeCapsule(lerp3(hornBaseL, hornMidL, 0.55), beadCenter, 0.019, 0.016);
+  } else if (isWang) {
+    leftTagAnchor = add3(rightBeadCenter, [0.220, -0.056, 0.030]);
+    beadCenter = rightBeadCenter;
+    linkCordCap = makeCapsule(rightBeadCenter, leftTagAnchor, 0.014, 0.014);
+    knotCap = linkCordCap;
   } else {
     leftTagAnchor = add3(leftCordCenter, [0.168, -0.028, -0.020]);
     beadCenter = rightBeadCenter;
@@ -341,22 +383,22 @@ export function preparePaopaoFrame(pose, opts = {}) {
     knotCap = linkCordCap;
   }
 
-  const flNorm = add3([ 0.30, 0.066,  0.20], pose.footFL);
-  const frNorm = add3([-0.30, 0.066,  0.20], pose.footFR);
-  const blNorm = add3([ 0.24, 0.064, -0.21], pose.footBL);
-  const brNorm = add3([-0.24, 0.064, -0.21], pose.footBR);
+  const flNorm = add3(isLongNian ? [ 0.31, 0.064,  0.84] : [ 0.30, 0.066,  0.20], pose.footFL);
+  const frNorm = add3(isLongNian ? [-0.31, 0.064,  0.84] : [-0.30, 0.066,  0.20], pose.footFR);
+  const blNorm = add3(isLongNian ? [ 0.29, 0.064, -1.14] : [ 0.24, 0.064, -0.21], pose.footBL);
+  const brNorm = add3(isLongNian ? [-0.29, 0.064, -1.14] : [-0.24, 0.064, -0.21], pose.footBR);
 
-  const flLong = isShu ? [ 0.23, 1.09, 0.46] : [ 0.30, 0.99, 0.43];
-  const frLong = isShu ? [-0.23, 1.09, 0.46] : [-0.30, 0.99, 0.43];
-  const blLong = [ 0.25, 0.066, 0.12];
-  const brLong = [-0.25, 0.066, 0.12];
+  const flLong = isLongNian ? [ 0.30, 1.38, 0.50] : isShu ? [ 0.23, 1.09, 0.46] : [ 0.30, 0.99, 0.43];
+  const frLong = isLongNian ? [-0.30, 1.38, 0.50] : isShu ? [-0.23, 1.09, 0.46] : [-0.30, 0.99, 0.43];
+  const blLong = isLongNian ? [ 0.26, 0.066, -0.14] : [ 0.25, 0.066, 0.12];
+  const brLong = isLongNian ? [-0.26, 0.066, -0.14] : [-0.25, 0.066, 0.12];
 
   const footC = [
     lerp3(flNorm, flLong, longAmt),
     lerp3(frNorm, frLong, longAmt),
     lerp3(blNorm, blLong, longAmt),
     lerp3(brNorm, brLong, longAmt),
-  ];
+  ].map(bendPoint);
   const footR = isSi
     ? [
         [0.120, 0.080, 0.136],
@@ -364,12 +406,19 @@ export function preparePaopaoFrame(pose, opts = {}) {
         [0.104, 0.074, 0.120],
         [0.104, 0.074, 0.120],
       ]
-    : [
-        [0.124, 0.074, 0.132],
-        [0.124, 0.074, 0.132],
-        [0.108, 0.070, 0.116],
-        [0.108, 0.070, 0.116],
-      ];
+    : isLongNian
+      ? [
+          [0.144, 0.086, 0.154],
+          [0.144, 0.086, 0.154],
+          [0.135, 0.082, 0.146],
+          [0.135, 0.082, 0.146],
+        ]
+      : [
+          [0.124, 0.074, 0.132],
+          [0.124, 0.074, 0.132],
+          [0.108, 0.070, 0.116],
+          [0.108, 0.070, 0.116],
+        ];
 
   // Keep the walking feet at their authored heights even as the torso leans
   // and bobs. Project each ellipsoid onto world up, then shift along that axis.
@@ -387,14 +436,14 @@ export function preparePaopaoFrame(pose, opts = {}) {
     }
   }
 
-  const rHeadCap = isSi ? 0.492 : 0.476;
-  const rMid = lerp(isSi ? 0.490 : 0.476, isSi ? 0.468 : 0.458, longAmt);
-  const rRump = lerp(isSi ? 0.382 : 0.358, isSi ? 0.415 : 0.405, longAmt);
-  const rTailEnd = isSi ? 0.155 : 0.145;
+  const rHeadCap = isSi ? 0.492 : isLongNian ? 0.465 : 0.476;
+  const rMid = lerp(isSi ? 0.490 : isLongNian ? 0.443 : 0.476, isSi ? 0.468 : isLongNian ? 0.445 : 0.458, longAmt);
+  const rRump = lerp(isSi ? 0.382 : isLongNian ? 0.408 : 0.358, isSi ? 0.415 : isLongNian ? 0.410 : 0.405, longAmt);
+  const rTailEnd = isSi ? 0.155 : isLongNian ? 0.116 : 0.145;
   const bodyCap = [
-    makeCapsule(pHead, pMid, rHeadCap, rMid),
-    makeCapsule(pMid, pRump, rMid, rRump),
-    makeCapsule(pRump, pTailTip, lerp(rRump, 0.310, longAmt), rTailEnd),
+    makeCapsule(restHead, restMid, rHeadCap, rMid),
+    makeCapsule(restMid, restRump, rMid, rRump),
+    makeCapsule(restRump, restTail, lerp(rRump, isLongNian ? 0.355 : 0.310, longAmt), rTailEnd),
   ];
 
   const tailAnchor = pTailTip;
@@ -404,7 +453,7 @@ export function preparePaopaoFrame(pose, opts = {}) {
   const tUp = norm3(cross3(tFwd, tRight));
   const tailBasis = [tRight, tUp, tFwd];
 
-  const body = { pHead, headRad, bodyCap, isSi, isDusk, longAmt, waistCos, waistSin };
+  const body = { spineBend, restHead, pHead, headRad, bodyCap, isSi, isDusk, isLongNian, longAmt, waistCos, waistSin };
   if (isLing) {
     // The cuff sits where the blue tail emerges from the rump.
     const tailAxis = mul3s(tFwd, -1);
@@ -456,9 +505,17 @@ export function preparePaopaoFrame(pose, opts = {}) {
     tasTip[1] += lift;
     tasTip[2] -= lift * 0.55;
     knotCap = makeCapsule(tasStart, tasTip, 0.026, 0.030);
+  } else if (isLongNian) {
+    // No bead, cord, or charm on the bolster plush.
   } else {
-    const length = isDusk ? 0.410 : isNian ? 0.376 : isSi ? 0.370 : 0.456;
-    const halfWidth = isDusk ? 0.072 : isNian ? 0.066 : isSi ? 0.068 : 0.070;
+    if (isWang) {
+      // Black leather collar strap sits snugly around the white tail stem before the dark forked fin.
+      const tailAxis = mul3s(tFwd, -1);
+      leftCordCenter = add3(tailAnchor, matMulV(tailBasis, [0, 0.008, 0.012]));
+      leftCordBasis = [tRight, tailAxis, cross3(tRight, tailAxis)];
+    }
+    const length = isDusk ? 0.410 : isNian ? 0.376 : isSi ? 0.370 : isWang ? 0.440 : 0.456;
+    const halfWidth = isDusk ? 0.072 : isNian ? 0.066 : isSi ? 0.068 : isWang ? 0.082 : 0.070;
     for (let pass = 0; pass < 3; pass++) {
       let clearance = Infinity;
       for (let i = 0; i <= 8; i++) {
@@ -476,7 +533,7 @@ export function preparePaopaoFrame(pose, opts = {}) {
     }
     linkCordCap = makeCapsule(linkCordCap.a, add3(leftTagAnchor, mul3s(tagDown, 0.020)),
       linkCordCap.ra, linkCordCap.rb);
-    if (isNian || isShu) knotCap = linkCordCap;
+    if (isNian || isShu || isWang) knotCap = linkCordCap;
   }
 
   let tailCap, twinTailFlame;
@@ -495,6 +552,20 @@ export function preparePaopaoFrame(pose, opts = {}) {
       makeCapsule([0, 0.40, -0.33], [0, 0.46, -0.20], 0.062, 0.032),
     ];
     twinTailFlame = makeCapsule([0, 0.18, -0.16], [0, 0.38, -0.17], 0.095, 0.034);
+  } else if (isLongNian) {
+    tailCap = [
+      makeCapsule([0, 0.00, -0.02], [0, -0.10, -0.18], 0.112, 0.044),
+      makeCapsule([0, 0.02, -0.04], [0,  0.18, -0.23], 0.122, 0.088),
+      makeCapsule([0, 0.18, -0.23], [0,  0.47, -0.26], 0.088, 0.022),
+    ];
+    twinTailFlame = makeCapsule([0, 0.03, -0.01], [0, 0.21, -0.02], 0.084, 0.020);
+  } else if (isWang) {
+    tailCap = [
+      makeCapsule([0, 0.01, -0.20], [0, 0.14, -0.40], 0.118, 0.126),
+      makeCapsule([0, 0.14, -0.40], [0, 0.45, -0.44], 0.122, 0.030),
+      makeCapsule([0, -0.04, -0.27], [0, 0.06, -0.42], 0.088, 0.058),
+    ];
+    twinTailFlame = makeCapsule([0, 0.09, -0.19], [0, 0.30, -0.24], 0.100, 0.030);
   } else {
     tailCap = [
       makeCapsule([0, 0.05, -0.13], [0, 0.16, -0.30], 0.142, 0.102),
@@ -504,17 +575,49 @@ export function preparePaopaoFrame(pose, opts = {}) {
     twinTailFlame = makeCapsule([0, 0.11, -0.16], [0, 0.31, -0.21], 0.088, 0.020);
   }
 
-  const numSpikes = (isShu || isSi) ? 3 : 4;
+  const numSpikes = (isShu || isSi || isLongNian || isWang) ? 3 : 4;
   const tris = [];
-  if (longAmt < 0.02) {
-    const s0ApexY = isSi ? 1.09 : isDusk ? 1.11 : 1.16;
-    const s1ApexY = isSi ? 1.11 : isDusk ? 1.13 : 1.18;
-    const s2ApexY = isSi ? 0.99 : isDusk ? 1.02 : 1.05;
-    tris.push([[ 0.27, 0.72], [-0.05, 0.75], [ 0.09, s0ApexY]]);
-    tris.push([[ 0.06, 0.75], [-0.28, 0.70], [-0.12, s1ApexY]]);
-    tris.push([[-0.16, 0.70], [-0.50, 0.58], [-0.36, s2ApexY]]);
-    if (numSpikes > 3) {
-      tris.push([[-0.38, 0.60], [-0.63, 0.48], [-0.54, 0.84]]);
+  if (isLongNian) {
+    if (longAmt < 0.02) {
+      tris.push([[1.10, 0.75], [0.80, 0.76], [0.95, 1.12]]);
+      tris.push([[0.89, 0.76], [0.64, 0.77], [0.76, 1.07]]);
+      tris.push([[0.70, 0.78], [0.48, 0.79], [0.59, 1.01]]);
+    } else {
+      const L = longAmt;
+      const arc = Math.sin(L * PI);
+      const dzArc = -0.14 * arc;
+      const dyArc =  0.14 * arc;
+      tris.push([
+        [lerp(1.10, -0.10, L) + dzArc * 0.45, lerp(0.75, 2.02, L) + dyArc * 0.45],
+        [lerp(0.80, -0.18, L) + dzArc * 0.45, lerp(0.76, 1.72, L) + dyArc * 0.45],
+        [lerp(0.95, -0.48, L) + dzArc,        lerp(1.12, 1.88, L) + dyArc],
+      ]);
+      tris.push([
+        [lerp(0.89, -0.16, L) + dzArc * 0.45, lerp(0.76, 1.80, L) + dyArc * 0.45],
+        [lerp(0.64, -0.22, L) + dzArc * 0.45, lerp(0.77, 1.54, L) + dyArc * 0.45],
+        [lerp(0.76, -0.44, L) + dzArc,        lerp(1.07, 1.66, L) + dyArc],
+      ]);
+      tris.push([
+        [lerp(0.70, -0.20, L) + dzArc * 0.45, lerp(0.78, 1.60, L) + dyArc * 0.45],
+        [lerp(0.48, -0.24, L) + dzArc * 0.45, lerp(0.79, 1.40, L) + dyArc * 0.45],
+        [lerp(0.59, -0.39, L) + dzArc,        lerp(1.01, 1.50, L) + dyArc],
+      ]);
+    }
+  } else if (longAmt < 0.02) {
+    if (isWang) {
+      tris.push([[ 0.26, 0.72], [-0.08, 0.74], [ 0.09, 1.18]]);
+      tris.push([[ 0.02, 0.74], [-0.34, 0.67], [-0.15, 1.17]]);
+      tris.push([[-0.22, 0.68], [-0.56, 0.54], [-0.41, 1.04]]);
+    } else {
+      const s0ApexY = isSi ? 1.09 : isDusk ? 1.11 : 1.16;
+      const s1ApexY = isSi ? 1.11 : isDusk ? 1.13 : 1.18;
+      const s2ApexY = isSi ? 0.99 : isDusk ? 1.02 : 1.05;
+      tris.push([[ 0.27, 0.72], [-0.05, 0.75], [ 0.09, s0ApexY]]);
+      tris.push([[ 0.06, 0.75], [-0.28, 0.70], [-0.12, s1ApexY]]);
+      tris.push([[-0.16, 0.70], [-0.50, 0.58], [-0.36, s2ApexY]]);
+      if (numSpikes > 3) {
+        tris.push([[-0.38, 0.60], [-0.63, 0.48], [-0.54, 0.84]]);
+      }
     }
   } else {
     const L = longAmt;
@@ -548,16 +651,16 @@ export function preparePaopaoFrame(pose, opts = {}) {
     }
   }
   const spikes = [
-    makeDorsal(tris[0][0], tris[0][1], tris[0][2], isSi ? 0.088 : isShu ? 0.074 : 0.068, isSi ? 0.016 : 0.008, isSi ? 0.024 : 0.020),
-    makeDorsal(tris[1][0], tris[1][1], tris[1][2], isSi ? 0.088 : isShu ? 0.078 : 0.070, isSi ? 0.016 : 0.008, isSi ? 0.024 : 0.020),
-    makeDorsal(tris[2][0], tris[2][1], tris[2][2], isSi ? 0.076 : isShu ? 0.070 : 0.060, isSi ? 0.014 : 0.008, isSi ? 0.022 : 0.019),
+    makeDorsal(tris[0][0], tris[0][1], tris[0][2], isSi ? 0.088 : (isShu || isWang) ? 0.076 : 0.068, isSi ? 0.016 : isWang ? 0.014 : 0.008, isSi ? 0.024 : isWang ? 0.022 : 0.020),
+    makeDorsal(tris[1][0], tris[1][1], tris[1][2], isSi ? 0.088 : (isShu || isWang) ? 0.078 : 0.070, isSi ? 0.016 : isWang ? 0.014 : 0.008, isSi ? 0.024 : isWang ? 0.022 : 0.020),
+    makeDorsal(tris[2][0], tris[2][1], tris[2][2], isSi ? 0.076 : (isShu || isWang) ? 0.070 : 0.060, isSi ? 0.014 : isWang ? 0.012 : 0.008, isSi ? 0.022 : isWang ? 0.020 : 0.019),
   ];
   if (numSpikes > 3) {
     spikes.push(makeDorsal(tris[3][0], tris[3][1], tris[3][2], 0.048, 0.007, 0.016));
   }
 
   const rayScaledLen = len3([rayDirLocal[0] * invStXZ, rayDirLocal[1] * invSqY, rayDirLocal[2] * invStXZ]);
-  const stepScale = 1.0 / (scaleComp * Math.max(rayScaledLen, 1e-4));
+  const stepScale = 1.0 / ((1 + Math.abs(spineBend)) * scaleComp * Math.max(rayScaledLen, 1e-4));
 
   const toCam = (pLoc) => add3(matMulV(localToCam, [pLoc[0] * stXZ, pLoc[1] * sqY, pLoc[2] * stXZ]), rootOffsetCam);
   const projCam = (pCam) => {
@@ -603,39 +706,44 @@ export function preparePaopaoFrame(pose, opts = {}) {
 
   const part2Cam = isSi
     ? toCam(add3(hOff, [0, 0.78, 0.24]))
-    : toCam(isShu ? rightBeadCenter : beadCenter);
-  const part2Rad = isSi ? 0.94 * maxScale : isLing ? 0.14 * maxScale : (isShu ? 0.34 : 0.24) * maxScale;
+    : toCam((isShu || isWang) ? rightBeadCenter : beadCenter);
+  const part2Rad = isSi ? 0.94 * maxScale : isLing ? 0.14 * maxScale : (isWang ? 0.42 : isShu ? 0.34 : 0.24) * maxScale;
 
+  const wangTasselMid = add3(leftTagAnchor, mul3s(tagDown, 0.22));
   const part6Center = isLing
     ? lerp3(leftCordCenter, knotCap.b, 0.45)
-    : add3(leftTagAnchor, mul3s(tagDown, 0.19));
+    : isWang
+      ? lerp3(wangTasselMid, leftCordCenter, 0.50)
+      : add3(leftTagAnchor, mul3s(tagDown, 0.19));
+  const wangPart6Rad = isWang ? (len3(sub3(wangTasselMid, leftCordCenter)) * 0.5 + 0.46) : 0.66;
 
   const partSphCam = [
-    toCam(lerp3([0, 0.46, -0.06], [0, 0.85, -0.04], longAmt)),
+    toCam(isLongNian ? lerp3([0, 0.48, 0.00], [0, 1.12, -0.14], longAmt) : lerp3([0, 0.46, -0.06], [0, 0.85, -0.04], longAmt)),
     toCam(add3(hOff, [0, 0.96, 0.30])),
     part2Cam,
-    toCam(lerp3(isShu || isSi ? [0, 0.88, -0.10] : [0, 0.82, -0.18], [0, 0.94, -0.34], longAmt)),
+    toCam(isLongNian ? lerp3([0, 0.94, 0.04], [0, 1.18, -0.38], longAmt) : lerp3(isShu || isSi || isWang ? [0, 0.88, -0.10] : [0, 0.82, -0.18], [0, 0.94, -0.34], longAmt)),
     toCam(footCenter),
-    toCam(add3(tailAnchor, matMulV(tailBasis, isShu ? [0, 0.14, -0.22] : [0, 0.22, -0.24]))),
+    toCam(add3(tailAnchor, matMulV(tailBasis, isShu ? [0, 0.14, -0.22] : isLongNian ? [0, 0.12, -0.15] : [0, 0.22, -0.24]))),
     toCam(part6Center),
   ];
   const partSphRad = [
-    lerp(0.98, 1.34, longAmt) * maxScale,
+    (isLongNian ? lerp(1.85, 1.62, longAmt) + Math.abs(spineBend) * 0.32 : lerp(0.98, 1.34, longAmt)) * maxScale,
     (isShu ? 0.74 : 0.88) * maxScale,
-    part2Rad,
-    lerp(isShu || isSi ? 0.62 : 0.80, 0.96, longAmt) * maxScale,
+    isLongNian ? 0.01 : part2Rad,
+    (isLongNian ? lerp(1.58, 1.34, longAmt) + Math.abs(spineBend) * 0.32 : lerp(isShu || isSi || isWang ? 0.62 : 0.80, 0.96, longAmt)) * maxScale,
     (footMaxR + 0.05) * maxScale,
-    (isShu ? 0.50 : 0.64) * maxScale,
-    (isLing ? 0.68 : 0.66) * maxScale,
+    (isShu ? 0.50 : isWang ? 0.72 : 0.64) * maxScale,
+    isLongNian ? 0.01 : (isLing ? 0.68 : isWang ? wangPart6Rad : 0.66) * maxScale,
   ];
-  const partPadRad = partSphRad.map((r) => r + outlinePadWorld);
+  const partPadRad = partSphRad.map((r, i) => (isLongNian && (i === 2 || i === 6)) ? 0.0 : r + outlinePadWorld);
   let zBackAll = 1e6;
   for (let i = 0; i < 7; i++) {
+    if (isLongNian && (i === 2 || i === 6)) continue;
     zBackAll = Math.min(zBackAll, partSphCam[i][2] - partPadRad[i]);
   }
 
-  const allSphereCam = toCam(lerp3([0, 0.56, -0.08], [0, 0.90, -0.04], longAmt));
-  const allSphereRad = lerp(1.56, 1.80, longAmt) * maxScale;
+  const allSphereCam = toCam(isLongNian ? lerp3([0, 0.56, -0.02], [0, 1.12, -0.14], longAmt) : lerp3([0, 0.56, -0.08], [0, 0.90, -0.04], longAmt));
+  const allSphereRad = (isLongNian ? lerp(2.34, 2.08, longAmt) : lerp(1.56, 1.80, longAmt)) * maxScale;
 
   const faceFwdCam = matMulV(localToCam, [0, 0, 1]);
   const pillowDir = faceFwdCam[0] < 0 ? -1.0 : 1.0;
@@ -645,7 +753,8 @@ export function preparePaopaoFrame(pose, opts = {}) {
     pillowCx = base2D[0] + pillowDir * 0.04;
     pillowCy = base2D[1] - 0.02;
   } else {
-    const cheek2D = projCam(toCam([pillowDir > 0 ? 0.35 : -0.35, 0.20, 0.48]));
+    const cheekZ = isLongNian ? 1.24 : 0.48;
+    const cheek2D = projCam(toCam([pillowDir > 0 ? 0.35 : -0.35, 0.20, cheekZ]));
     pillowCx = cheek2D[0] + pillowDir * 0.14;
     pillowCy = cheek2D[1] - 0.10;
   }
@@ -658,10 +767,13 @@ export function preparePaopaoFrame(pose, opts = {}) {
   // cy = -z sin(elev) / (1 - z cos(elev) / camDist), so w = 1 - cy cot(elev) / camDist.
   const shadowPlane = [1 / sinElev, -Math.cos(elev) / (camDist * sinElev),
     Math.cos(yaw), Math.sin(yaw)];
-  const shadowShape = [1 / (size * lerp(0.61, 0.50, longAmt)),
-    1 / (size * lerp(0.79, 0.48, longAmt)), 0.08 * (1 - longAmt), 0.24 - lift * 0.14];
+  const shadowShape = isLongNian
+    ? [1 / (size * lerp(0.62, 0.52, longAmt)),
+       1 / (size * lerp(1.75, 0.72, longAmt)), 0.02 * (1 - longAmt), 0.24 - lift * 0.14]
+    : [1 / (size * lerp(0.61, 0.50, longAmt)),
+       1 / (size * lerp(0.79, 0.48, longAmt)), 0.08 * (1 - longAmt), 0.24 - lift * 0.14];
 
-  const customCoat = opts.customCoat ? deriveShadingTriad(opts.customCoat, !isNian) : null;
+  const customCoat = opts.customCoat ? deriveShadingTriad(opts.customCoat, !(isNian || isLongNian || isWang)) : null;
   const customAccent = opts.customAccent ? deriveShadingTriad(opts.customAccent, isDusk || isSi || isLing) : null;
   const customEye = opts.customEye ? hexToRgb01(opts.customEye) : null;
 
@@ -673,6 +785,8 @@ export function preparePaopaoFrame(pose, opts = {}) {
     isNian,
     isSi,
     isLing,
+    isLongNian,
+    isWang,
     pose,
     width,
     height,
@@ -705,6 +819,8 @@ export function preparePaopaoFrame(pose, opts = {}) {
     scaleComp,
     stepScale,
     headRad,
+    spineBend,
+    restHead,
     pHead,
     pMid,
     pRump,

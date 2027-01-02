@@ -3,8 +3,46 @@ mod gnome;
 #[cfg(target_os = "linux")]
 mod linux_session;
 #[cfg(target_os = "linux")]
+mod linux_startup;
+
+#[cfg(target_os = "linux")]
+fn linux_bounds() -> (i32,i32,i32,i32) {
+    use gdk::prelude::*;
+    let mut gx = 0i32;
+    let mut gy = 0i32;
+    let mut gw = 1920i32;
+    let mut gh = 1080i32;
+    if let Some(display) = gdk::Display::default() {
+        let n = display.n_monitors();
+        if n > 0 {
+            let mut min_x = i32::MAX;
+            let mut min_y = i32::MAX;
+            let mut max_x = i32::MIN;
+            let mut max_y = i32::MIN;
+            for i in 0..n {
+                if let Some(mon) = display.monitor(i) {
+                    let geo = mon.geometry();
+                    min_x = min_x.min(geo.x());
+                    min_y = min_y.min(geo.y());
+                    max_x = max_x.max(geo.x() + geo.width());
+                    max_y = max_y.max(geo.y() + geo.height());
+                }
+            }
+            if max_x > min_x && max_y > min_y {
+                gx = min_x;
+                gy = min_y;
+                gw = max_x - min_x;
+                gh = max_y - min_y;
+            }
+        }
+    }
+
+    (gx, gy, gw, gh)
+}
+#[cfg(target_os = "linux")]
 pub use linux_session::configure as configure_linux_backend;
 mod pointer;
+mod shortcut;
 #[cfg(target_os = "windows")]
 pub mod windows_cursor;
 #[cfg(target_os = "windows")]
@@ -17,7 +55,9 @@ fn windows_autostart(window: tauri::WebviewWindow, enabled: Option<bool>) -> Res
     }
     #[cfg(target_os = "windows")]
     return windows_startup::configure(enabled).map_err(|err| err.to_string());
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    return linux_startup::configure(enabled).map_err(|err| err.to_string());
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = enabled;
         Ok("unsupported")
@@ -34,12 +74,11 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::window::Color;
 #[cfg(target_os = "macos")]
-use tauri::{PhysicalPosition, PhysicalSize};
+use tauri::{LogicalPosition, LogicalSize};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
 struct AppRuntimeState {
     bridge: Arc<BridgeShared>,
-    #[cfg(target_os = "windows")]
     opening_dashboard: std::sync::atomic::AtomicBool,
 }
 
@@ -50,7 +89,15 @@ fn sync_runtime_flags(
     enabled: bool,
     keep_pointer: bool,
     hotkey: String,
+    hide_from_capture: bool,
+    dock: Option<[f64; 2]>,
 ) {
+    #[cfg(not(target_os = "windows"))]
+    let _ = hide_from_capture;
+    #[cfg(target_os = "linux")]
+    { *state.bridge.dock.lock().unwrap() = dock; }
+    #[cfg(not(target_os = "linux"))]
+    let _ = dock;
     let hide_os_cursor = enabled && !keep_pointer;
     pointer::forward_gnome_flags(&state.bridge, hide_os_cursor, hotkey);
     #[cfg(target_os = "windows")]
@@ -58,6 +105,10 @@ fn sync_runtime_flags(
         use windows_sys::Win32::UI::WindowsAndMessaging::*;
         if let Ok(hwnd) = win.hwnd() {
             unsafe {
+                let affinity = if hide_from_capture { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+                if SetWindowDisplayAffinity(hwnd.0, affinity) == 0 {
+                    eprintln!("Capture affinity: {}", std::io::Error::last_os_error());
+                }
                 ShowWindow(hwnd.0, if enabled { SW_SHOWNOACTIVATE } else { SW_HIDE });
             }
         }
@@ -76,6 +127,11 @@ async fn set_windows_arrow(pixels: Option<Vec<u8>>) -> bool {
 #[tauri::command]
 fn overlay_ready(app: AppHandle, state: State<'_, AppRuntimeState>) {
     pointer::emit_initial_snapshot(&app, &state.bridge);
+}
+
+#[tauri::command]
+fn last_fullscreen_app(state: State<'_, AppRuntimeState>) -> String {
+    state.bridge.last_fullscreen.lock().unwrap().clone()
 }
 
 #[tauri::command]
@@ -99,12 +155,10 @@ fn show_dashboard(app: &AppHandle) {
         let _ = win.unminimize();
         let _ = win.set_focus();
     } else {
-        #[cfg(target_os = "windows")]
         reopen_dashboard(app);
     }
 }
 
-#[cfg(target_os = "windows")]
 fn reopen_dashboard(app: &AppHandle) {
     use std::sync::atomic::Ordering;
     let state = app.state::<AppRuntimeState>();
@@ -185,35 +239,7 @@ fn setup_overlay_native(overlay: &tauri::WebviewWindow) {
         glib::Propagation::Proceed
     });
 
-    let mut gx = 0i32;
-    let mut gy = 0i32;
-    let mut gw = 1920i32;
-    let mut gh = 1080i32;
-    if let Some(display) = gdk::Display::default() {
-        let n = display.n_monitors();
-        if n > 0 {
-            let mut min_x = i32::MAX;
-            let mut min_y = i32::MAX;
-            let mut max_x = i32::MIN;
-            let mut max_y = i32::MIN;
-            for i in 0..n {
-                if let Some(mon) = display.monitor(i) {
-                    let geo = mon.geometry();
-                    min_x = min_x.min(geo.x());
-                    min_y = min_y.min(geo.y());
-                    max_x = max_x.max(geo.x() + geo.width());
-                    max_y = max_y.max(geo.y() + geo.height());
-                }
-            }
-            if max_x > min_x && max_y > min_y {
-                gx = min_x;
-                gy = min_y;
-                gw = max_x - min_x;
-                gh = max_y - min_y;
-            }
-        }
-    }
-
+    let (gx, gy, gw, gh) = linux_bounds();
     let session = linux_session::current();
     if session.hyprland() {
         let shared = overlay.state::<AppRuntimeState>().bridge.clone();
@@ -225,6 +251,27 @@ fn setup_overlay_native(overlay: &tauri::WebviewWindow) {
     } else {
         gtk_win.set_default_size(gw, gh);
         gtk_win.set_size_request(gw, gh);
+        let weak = gtk_win.downgrade();
+        let resize = move || {
+            if let Some(win) = weak.upgrade() {
+                let (x, y, w, h) = linux_bounds();
+                win.set_size_request(w, h);
+                win.resize(w, h);
+                if !win.display().backend().is_wayland() {
+                    win.move_(x, y);
+                }
+                apply_empty_input_region_recursive(win.upcast_ref::<gtk::Widget>());
+            }
+        };
+        let added = resize.clone();
+        let removed = resize.clone();
+        gtk_win.display().connect_monitor_added(move |_, _| added());
+        gtk_win.display().connect_monitor_removed(move |_, _| removed());
+        if let Some(screen) = gtk::prelude::WidgetExt::screen(&gtk_win) {
+            let changed = resize.clone();
+            screen.connect_monitors_changed(move |_| changed());
+            screen.connect_size_changed(move |_| resize());
+        }
     }
     if gtk_win.display().backend().is_wayland() {
         gtk_win.connect_draw(|w, _| {
@@ -345,10 +392,7 @@ fn setup_overlay_native(overlay: &tauri::WebviewWindow) {
                 hwnd, std::ptr::null_mut(), 0, 0, 0, 0,
                 SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
             );
-            // Keep the full-desktop pet layer out of the Windows capture compositor.
-            if SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) == 0 {
-                eprintln!("[paopao] Capture exclusion: {}", std::io::Error::last_os_error());
-            }
+
         }
     } else {
         let _ = overlay.show();
@@ -356,13 +400,14 @@ fn setup_overlay_native(overlay: &tauri::WebviewWindow) {
 }
 
 #[cfg(target_os = "macos")]
+fn resize_macos(overlay: &tauri::WebviewWindow, x: f64, y: f64, width: f64, height: f64) {
+    let _ = overlay.set_size(LogicalSize::new(width, height));
+    let _ = overlay.set_position(LogicalPosition::new(x, y));
+}
+
+#[cfg(target_os = "macos")]
 fn setup_overlay_native(overlay: &tauri::WebviewWindow) {
-    if let Ok(Some(mon)) = overlay.primary_monitor() {
-        let pos = mon.position();
-        let sz = mon.size();
-        let _ = overlay.set_position(PhysicalPosition::new(pos.x, pos.y));
-        let _ = overlay.set_size(PhysicalSize::new(sz.width, sz.height));
-    }
+    pointer::macos_pointer::setup(overlay);
     let _ = overlay.set_always_on_top(true);
     let _ = overlay.set_visible_on_all_workspaces(true);
     let _ = overlay.set_ignore_cursor_events(true);
@@ -383,8 +428,10 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let paopao_shu  = MenuItem::with_id(app, "paopao_shu",  "黍泡泡 · Shu",  true, None::<&str>)?;
     let paopao_nian = MenuItem::with_id(app, "paopao_nian", "年泡泡 · Nian", true, None::<&str>)?;
     let paopao_si   = MenuItem::with_id(app, "paopao_si",   "祀泡泡 · Si",   true, None::<&str>)?;
-    let paopao_ling = MenuItem::with_id(app, "paopao_ling", "令泡泡 · Ling", true, None::<&str>)?;
-    let paopao_sub = Submenu::with_items(app, "切换龙泡泡角色", true, &[&paopao_dusk, &paopao_shu, &paopao_nian, &paopao_si, &paopao_ling])?;
+    let paopao_ling     = MenuItem::with_id(app, "paopao_ling",     "令泡泡 · Ling", true, None::<&str>)?;
+    let paopao_longnian = MenuItem::with_id(app, "paopao_longnian", "那么长龙泡泡 · Long Nian", true, None::<&str>)?;
+    let paopao_wang     = MenuItem::with_id(app, "paopao_wang",     "望泡泡 · Wang", true, None::<&str>)?;
+    let paopao_sub = Submenu::with_items(app, "切换龙泡泡角色", true, &[&paopao_dusk, &paopao_shu, &paopao_nian, &paopao_si, &paopao_ling, &paopao_longnian, &paopao_wang])?;
 
     let mode_follow = MenuItem::with_id(app, "mode_follow", "跟随鼠标", true, None::<&str>)?;
     let mode_roam   = MenuItem::with_id(app, "mode_roam",   "自由散步", true, None::<&str>)?;
@@ -419,7 +466,9 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             "paopao_shu"  => { let _ = app.emit("tray_patch", json!({ "paopao": "shu" })); }
             "paopao_nian" => { let _ = app.emit("tray_patch", json!({ "paopao": "nian" })); }
             "paopao_si"   => { let _ = app.emit("tray_patch", json!({ "paopao": "si" })); }
-            "paopao_ling" => { let _ = app.emit("tray_patch", json!({ "paopao": "ling" })); }
+            "paopao_ling"     => { let _ = app.emit("tray_patch", json!({ "paopao": "ling" })); }
+            "paopao_longnian" => { let _ = app.emit("tray_patch", json!({ "paopao": "longnian" })); }
+            "paopao_wang"     => { let _ = app.emit("tray_patch", json!({ "paopao": "wang" })); }
             "mode_follow" => { let _ = app.emit("tray_patch", json!({ "behaviorMode": "follow" })); }
             "mode_roam"   => { let _ = app.emit("tray_patch", json!({ "behaviorMode": "roam" })); }
             "mode_stat"   => { let _ = app.emit("tray_patch", json!({ "behaviorMode": "stationary" })); }
@@ -512,13 +561,31 @@ pub fn run() {
         }
         (context, instance)
     };
+    #[cfg(target_os = "linux")]
+    let (context, listener) = {
+        let mut context = context;
+        let background = std::env::args_os().any(|arg| arg == "--background");
+        let listener = match linux_startup::claim(background) {
+            Ok(Some(listener)) => Some(listener),
+            Ok(None) => return,
+            Err(err) => {
+                eprintln!("[paopao] single instance: {err}");
+                None
+            }
+        };
+        if background && listener.is_some() {
+            if let Some(panel) = context.config_mut().app.windows.iter_mut().find(|w| w.label == "dashboard") {
+                panel.create = false;
+            }
+        }
+        (context, listener)
+    };
     let bridge = Arc::new(BridgeShared::default());
     let bridge_for_setup = bridge.clone();
 
     tauri::Builder::default()
         .manage(AppRuntimeState {
             bridge,
-            #[cfg(target_os = "windows")]
             opening_dashboard: Default::default(),
         })
         .invoke_handler(tauri::generate_handler![
@@ -526,6 +593,7 @@ pub fn run() {
             sync_runtime_flags,
             set_windows_arrow,
             overlay_ready,
+            last_fullscreen_app,
             get_bridge_status,
             install_gnome_extension,
             quit_app,
@@ -535,6 +603,14 @@ pub fn run() {
             setup_overlay(&handle);
             pointer::start_pointer_bridges(handle.clone(), bridge_for_setup);
             start_tray(handle.clone());
+            #[cfg(target_os = "linux")]
+            if let Some(socket) = listener {
+                std::thread::spawn(move || {
+                    while let Ok(_) = socket.accept() {
+                        show_dashboard(&handle);
+                    }
+                });
+            }
             #[cfg(target_os = "windows")]
             {
                 if handle.tray_by_id("paopao-tray").is_none() {
@@ -550,14 +626,8 @@ pub fn run() {
             if window.label() == "dashboard" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     let has_tray = window.app_handle().tray_by_id("paopao-tray").is_some();
-                    // On Windows, closing releases the dashboard's WebView2 resources.
-                    if cfg!(target_os = "windows") && has_tray {
-                        return;
-                    }
-                    api.prevent_close();
-                    if has_tray {
-                        let _ = window.hide();
-                    } else {
+                    if !has_tray && !cfg!(target_os = "linux") {
+                        api.prevent_close();
                         window.app_handle().exit(0);
                     }
                 }

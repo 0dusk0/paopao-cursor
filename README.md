@@ -2,12 +2,12 @@
 
 > **Windows x64** 从 [v1.0.9 全平台发布页](https://github.com/0dusk0/paopao-cursor/releases/tag/v1.0.9) 下载便携版或安装包。需要 Microsoft Edge WebView2 Runtime。
 
-夕、黍、年、祀和令，五只龙泡泡可以单独行动，也能结队跟随鼠标。原生支持 Linux（Hyprland、GNOME Wayland、KDE Plasma 6、X11），可在浏览器中预览。
+夕、黍、年、祀、令、那么长龙泡泡和望，七只龙泡泡可以单独行动，也能结队跟随鼠标。原生支持 Linux（Hyprland、GNOME Wayland、KDE Plasma 6、X11），可在浏览器中预览。
 
 
 ---
 
-### 五角色动作预览
+### 七角色动作预览
 
 | 夕泡泡 · Dusk（默认） | 祀泡泡 · Si（v1.0.7 +） |
 | :---: | :---: |
@@ -17,20 +17,26 @@
 | :---: | :---: |
 | ![黍泡泡动态九宫格](docs/grid_shu.gif) | ![年泡泡动态九宫格](docs/grid_nian.gif) |
 
-| 令泡泡 · Ling（v1.0.8 起） |
-| :---: |
-| ![令泡泡动态九宫格](docs/grid_ling.gif) |
+| 令泡泡 · Ling（v1.0.8 起） | 那么长龙泡泡 · Longnian |
+| :---: | :---: |
+| ![令泡泡动态九宫格](docs/grid_ling.gif) | ![那么长龙泡泡动态九宫格](docs/grid_longnian.gif) |
 
-[下载五角色 GIF 合集](https://github.com/0dusk0/paopao-cursor/releases/download/v1.0.9/PaopaoCursor-1.0.9-gifs.zip)
+| 望泡泡 · Wang |
+| :---: |
+| ![望泡泡动态九宫格](docs/grid_wang.gif) |
+
+[下载 v1.0.9 五角色 GIF 合集](https://github.com/0dusk0/paopao-cursor/releases/download/v1.0.9/PaopaoCursor-1.0.9-gifs.zip)
 
 <details>
-<summary>展开查看五角色 12 宫格全角度高清静态图</summary>
+<summary>展开查看七角色 12 宫格全角度高清静态图</summary>
 
 * **夕泡泡（Dusk）**：![夕泡泡 12 宫格](docs/preview_dusk.png)
 * **祀泡泡（Si）**：![祀泡泡 12 宫格](docs/preview_si.png)
 * **黍泡泡（Shu）**：![黍泡泡 12 宫格](docs/preview_shu.png)
 * **年泡泡（Nian）**：![年泡泡 12 宫格](docs/preview_nian.png)
 * **令泡泡（Ling）**：![令泡泡 12 宫格](docs/preview_ling.png)
+* **那么长龙泡泡（Longnian）**：![那么长龙泡泡 12 宫格](docs/preview_longnian.png)
+* **望泡泡（Wang）**：![望泡泡 12 宫格](docs/preview_wang.png)
 
 </details>
 
@@ -49,8 +55,8 @@
   * **连续动量滚轮翻滚**：快速滚动鼠标滚轮或触控板惯性滚动时，相位连续平滑积分、双向柔和减速，彻底杜绝滚轮鬼畜。
 * **多活动模式与交互体验**
   * **三种活动模式**：跟随鼠标（36–340px 可调距离，根据朝向和角色大小自动留出光标空间）、自由散步（避让鼠标自主巡游打盹）、原地停驻（四角停靠，靠近可互动）；
-  * **完整 Dashboard 控制面板**：实时 3D 互动舞台、五角色卡片、6 个快捷演示卡、All States 17 动作逐帧预览器（8 方向转盘 + 变速）、自由染色（身体/角尾/瞳色）、12 宫格在线导出、精准点击热点标记与 WebAudio 真实 MP3 音效；
-  * **Linux 原生桌面透明悬浮（Tauri v2）**：全屏透明穿透置顶悬浮窗（`set_ignore_cursor_events(true)`）+ 原生系统托盘（支持一键切换五只龙泡泡与模式），附带适配 GNOME Shell 45–51 的 Wayland D-Bus 扩展 `linux-bridge/gnome-extension/` 与 KDE Plasma 6 KWin 脚本。
+  * **完整 Dashboard 控制面板**：实时 3D 互动舞台、七角色卡片、6 个快捷演示卡、All States 17 动作逐帧预览器（8 方向转盘 + 变速）、自由染色（身体/角尾/瞳色）、12 宫格在线导出、精准点击热点标记与 WebAudio 真实 MP3 音效；
+  * **Linux 原生桌面透明悬浮（Tauri v2）**：全屏透明穿透置顶悬浮窗（`set_ignore_cursor_events(true)`）+ 原生系统托盘（支持一键切换七只龙泡泡与模式），附带适配 GNOME Shell 45–51 的 Wayland D-Bus 扩展 `linux-bridge/gnome-extension/` 与 KDE Plasma 6 KWin 脚本。
 
 ---
 
@@ -132,13 +138,13 @@ npm run preview-gif
 npm run preview-sheet
 ```
 
-输出产物位于 `docs/grid_{dusk,shu,nian,si,ling}.gif`、`docs/preview_{dusk,shu,nian,si,ling}.png` 以及 `src-tauri/icons/`。
+输出产物位于 `docs/grid_{dusk,shu,nian,si,ling,longnian,wang}.gif`、`docs/preview_{dusk,shu,nian,si,ling,longnian,wang}.png` 以及 `src-tauri/icons/`。
 
 ### 5. Linux 桌面桥接
 
 #### Linux 启动与显示后端
 
-控制面板先显示控件，再逐帧生成预览。悬浮层收到首个指针坐标后开始绘制。自定义指针完成首次绘制前会保留系统光标。托盘服务的检测在 Wayland 会话中异步进行，托盘尚未就绪时关闭面板会退出程序。
+控制面板先显示控件，再逐帧生成预览。悬浮层收到首个指针坐标后开始绘制。自定义指针完成首次绘制前会保留系统光标。托盘服务的检测在 Wayland 会话中异步进行，关闭面板后泡泡继续运行。再次启动程序会唤起已有面板，也可以在「声音与系统」中退出程序。Linux 登录自启动使用用户配置目录下的 `autostart/paopao-cursor.desktop`。
 
 - Hyprland 优先使用原生 Wayland，首次定位后再检测全屏状态。缺少 layer-shell 时保留控制面板并提示原因。
 - GNOME Wayland 和 Plasma 6 在有 XWayland 时优先用它承载悬浮窗，仍由扩展或 KWin 提供全局坐标。可用 `GDK_BACKEND=wayland paopao-cursor` 指定原生窗口。原生 GNOME 在扩展发来坐标前不会显示悬浮层。KWin 脚本启动失败时会有限次重试。
@@ -163,11 +169,13 @@ paopao-cursor
 dofile("/usr/share/paopao-cursor/linux-bridge/hyprland/paopao.lua")
 ```
 
+使用 hyprland.conf 时，改用 `source = /usr/share/paopao-cursor/linux-bridge/hyprland/paopao.conf`。两种配置只需加载一种。Hyprland 的暂停键由合成器配置管理，修改绑定后重新加载配置。桌面选点会透传点击，请选择桌面空白位置。
+
 #### GNOME、KDE 和其他平台
 
 * **GNOME Shell 45–51**：在桌面端控制面板点击「安装 GNOME 扩展」，或手动复制 `linux-bridge/gnome-extension/` 至 `~/.local/share/gnome-shell/extensions/paopao-cursor@local` 后执行 `gnome-extensions enable paopao-cursor@local`（Wayland 首次安装后注销重登生效）。
 * **KDE Plasma 6** 启动时自动载入位置脚本。X11 和 XWayland 能提供的鼠标按键会合并进位置数据。在原生 Wayland 窗口上需要额外启用 [KWin 按键插件](linux-bridge/kwin/buttons/README.md) 才能完整响应按键。
-* **GNOME** 仅在点击安装按钮后写入扩展，不改动全局扩展开关。纯 Wayland 会话需要加载随程序提供的新版扩展，才能让悬浮窗置顶并跟随全局鼠标。已有 XWayland 的会话可用 `GDK_BACKEND=wayland` 显式选择原生 Wayland。Wayland 会话缺少系统托盘服务时，关闭控制面板会退出应用。
+* **GNOME** 仅在点击安装按钮后写入扩展，不改动全局扩展开关。纯 Wayland 会话需要加载随程序提供的新版扩展，才能让悬浮窗置顶并跟随全局鼠标。已有 XWayland 的会话可用 `GDK_BACKEND=wayland` 显式选择原生 Wayland。升级后需重新安装扩展并注销重登。滚轮监听取决于桌面是否向扩展或 KWin 脚本开放事件，可用时也会通过 XInput2 补充。
 * **macOS** 若滚轮或 Option+Shift+D 无响应，请检查系统的输入监控权限。macOS 和 KDE Wayland 上自定义标记保留原生指针。
 
 ### 6. 回归测试
@@ -188,4 +196,4 @@ env -u WAYLAND_DISPLAY xvfb-run -a cargo test --locked -- --include-ignored
 
 * 桌面光标伴侣交互创意来源致敬 Bitan Paul（[@bitan_builds](https://x.com/bitan_builds)）的 *Cat Cursor* 概念，以及社区各开源原生实现带来的性能优化思路。
 * 年泡泡与黍泡泡造型及参考实现来源：[leaf0329/longpaopao-cursor](https://github.com/leaf0329/longpaopao-cursor)（`git@github.com:leaf0329/longpaopao-cursor.git`）。
-* 本项目为纯个人兴趣制作的**非商业同人开源小工具**，形象原型灵感源自《明日方舟》与《明日方舟：终末地》岁家龙泡泡（夕泡泡、黍泡泡、年泡泡、祀泡泡、令泡泡）相关设定，相关角色版权归原版权方所有；代码部分采用 MIT License 开源。
+* 本项目为纯个人兴趣制作的**非商业同人开源小工具**，形象原型灵感源自《明日方舟》与《明日方舟：终末地》岁家龙泡泡（夕泡泡、黍泡泡、年泡泡、祀泡泡、令泡泡、那么长龙泡泡、望泡泡）相关设定，相关角色版权归原版权方所有；代码部分采用 MIT License 开源。

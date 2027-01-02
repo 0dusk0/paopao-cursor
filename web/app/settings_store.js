@@ -25,6 +25,9 @@ function validHex(v) {
 
 export function normalizeSettings(raw = {}) {
   const paopao = PAOPAO_LIST.includes(raw.paopao) ? raw.paopao : 'dusk';
+  const fullscreenMode = ['games', 'all', 'off'].includes(raw.fullscreenMode)
+    ? raw.fullscreenMode : raw.hideInFullscreen === false ? 'off' : 'all';
+  const whitelist = Array.isArray(raw.fullscreenWhitelist) ? raw.fullscreenWhitelist : [];
   const customColors = {};
   for (const id of PAOPAO_LIST) {
     const c = raw.customColors?.[id] || {};
@@ -57,7 +60,10 @@ export function normalizeSettings(raw = {}) {
     fpsCap: [30, 60, 120].includes(Number(raw.fpsCap)) ? Number(raw.fpsCap) : 60,
     normalOpacityPct: Math.min(100, Math.max(15, Math.round(Number(raw.normalOpacityPct) || 100))),
     textOpacityPct: Math.min(100, Math.max(15, Math.round(Number(raw.textOpacityPct) || 40))),
-    hideInFullscreen: raw.hideInFullscreen !== false,
+    hideInFullscreen: fullscreenMode !== 'off',
+    fullscreenMode,
+    fullscreenWhitelist: [...new Set(whitelist.filter(v => typeof v === 'string' && v.trim()).map(v => v.trim().toLowerCase()))],
+    hideFromCapture: raw.hideFromCapture === true,
     mark: ['own', 'paw', 'dot'].includes(raw.mark) ? raw.mark : 'own',
     markInk: {
       paw: validHex(raw.markInk?.paw),
@@ -70,7 +76,9 @@ export function normalizeSettings(raw = {}) {
     off: Array.isArray(raw.off) ? ALL_ACTIONS.filter((a) => raw.off.includes(a)) : [],
     customColors,
     stationaryPos: raw.stationaryPos && Number.isFinite(raw.stationaryPos.x) && Number.isFinite(raw.stationaryPos.y)
-      ? { x: raw.stationaryPos.x, y: raw.stationaryPos.y }
+      ? { x: raw.stationaryPos.x, y: raw.stationaryPos.y,
+          ...(Number.isFinite(raw.stationaryPos.globalX) && Number.isFinite(raw.stationaryPos.globalY)
+            ? { globalX: raw.stationaryPos.globalX, globalY: raw.stationaryPos.globalY } : {}) }
       : null,
   };
 }
@@ -87,6 +95,13 @@ export function createSettingsStore() {
     state = normalizeSettings({});
   }
 
+  function changed(raw) {
+    const next = normalizeSettings(raw);
+    if (JSON.stringify(state) === JSON.stringify(next)) return false;
+    state = next;
+    return true;
+  }
+
   const listeners = new Set();
   const notify = () => {
     for (const fn of listeners) fn(state);
@@ -98,8 +113,7 @@ export function createSettingsStore() {
     bc = new BroadcastChannel(STORAGE_KEY);
     bc.onmessage = (ev) => {
       if (ev.data?.from !== SENDER_ID && !ev.data?.event && validSnapshot(ev.data?.now)) {
-        state = normalizeSettings(ev.data.now);
-        notify();
+        if (changed(ev.data.now)) notify();
       }
     };
   }
@@ -107,7 +121,7 @@ export function createSettingsStore() {
   if (tauri?.event?.listen) {
     tauri.event.listen('settings', ({ payload }) => {
       if (payload && payload.from !== SENDER_ID && validSnapshot(payload.now)) {
-        state = normalizeSettings(payload.now);
+        if (!changed(payload.now)) return;
         try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
         notify();
       }
@@ -126,7 +140,8 @@ export function createSettingsStore() {
       markInk: patch.markInk ? { ...state.markInk, ...patch.markInk } : state.markInk,
       customColors: patch.customColors ? { ...state.customColors, ...patch.customColors } : state.customColors,
     };
-    state = normalizeSettings(merged);
+    if ('hideInFullscreen' in patch && !('fullscreenMode' in patch)) merged.fullscreenMode = patch.hideInFullscreen ? 'all' : 'off';
+    if (!changed(merged)) return;
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
     if (bc) bc.postMessage({ from: SENDER_ID, now: state });
     if (tauri?.event?.emit) {

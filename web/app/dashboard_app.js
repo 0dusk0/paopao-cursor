@@ -1,5 +1,7 @@
+import { QUICK_MOVES } from './quick_moves.js';
+import { initDesktopControls } from './desktop_controls.js';
 import { initAutostart } from './autostart.js';
-import { PaopaoTeam } from '../engine/paopao_team.js';
+import { PaopaoTeam, depthOrder } from '../engine/paopao_team.js';
 import { createFrameGate } from './frame_gate.js';
 import { PAOPAO_LIST, PAOPAOS, getPaopao } from '../engine/paopao_catalog.js';
 import { DEG2RAD, restPose } from '../engine/paopao_pose.js';
@@ -46,23 +48,18 @@ const viewerState = {
   speed: 1,
 };
 
-const QUICK_MOVES = [
-  { id: 'happyHop',    label: '开心蹦跳', u: 0.25 },
-  { id: 'longStretch', label: '拉长豆',   u: 0.45 },
-  { id: 'clickBounce', label: '扑跳拍击', u: 0.45 },
-  { id: 'run',         label: '涡轮冲刺', u: 0.30 },
-  { id: 'shock',       label: '眩晕',     u: 0.25 },
-  { id: 'sleep',       label: '睡觉',     u: 0.50 },
-];
+function stageSound() {
+  return store.now.sound && (!store.isTauri || !store.now.enabled);
+}
 
-stageCtrl.on('state', ({ state, prev }) => {
-  if (store.now.sound) audio.onStateChange(state, prev);
+stageTeam.on('state', ({ state, prev, paopao }) => {
+  if (stageSound()) audio.onStateChange(state, prev, paopao);
 });
-stageCtrl.on('hit', ({ side }) => {
-  if (store.now.sound) audio.playPaw(side);
+stageTeam.on('hit', ({ side, paopao }) => {
+  if (stageSound()) audio.playPaw(side, paopao);
 });
-stageCtrl.on('voice', ({ loud }) => {
-  if (store.now.sound) audio.playVoice(loud);
+stageTeam.on('voice', ({ loud, paopao }) => {
+  if (stageSound()) audio.playVoice(loud, paopao);
 });
 
 function renderOptsFor(paopaoId, cfg = store.now) {
@@ -100,6 +97,7 @@ function openDrawer(id) {
       renderSheetDrawer(store.now.paopao);
     }
   }
+  syncStage();
 }
 
 function initTeam() {
@@ -135,6 +133,7 @@ function initUI() {
   initTeam();
 
   const paopaoGrid = $('#quick-paopaos');
+  const sheetSeg = $('#sheet-paopao-seg');
   for (const id of PAOPAO_LIST) {
     const info = PAOPAOS[id];
     const btn = document.createElement('button');
@@ -142,8 +141,16 @@ function initUI() {
     btn.className = 'paopao-card';
     btn.dataset.paopao = id;
     btn.innerHTML = `<canvas width="112" height="112"></canvas><div class="paopao-meta"><b>${info.name}</b><small>${info.enName}</small></div>`;
+    btn.onpointerenter = () => PaopaoRig.warm(id);
     btn.onclick = () => store.set({ paopao: id });
     paopaoGrid.appendChild(btn);
+
+    const sheetBtn = document.createElement('button');
+    sheetBtn.type = 'button';
+    sheetBtn.dataset.spaopao = id;
+    sheetBtn.textContent = info.name;
+    sheetBtn.onclick = () => renderSheetDrawer(id);
+    sheetSeg.appendChild(sheetBtn);
   }
 
   const movesEl = $('#moves');
@@ -154,8 +161,9 @@ function initUI() {
     btn.dataset.clip = mv.id;
     btn.innerHTML = `<canvas width="160" height="140"></canvas><b>${mv.label}</b>`;
     btn.onclick = () => {
-      stageCtrl.triggerDemo(mv.id, mv.id === 'sleep' ? 5.0 : 2.6);
-      if (store.isTauri) store.emit('demo', { clip: mv.id, duration: 2.6 });
+      const duration = mv.id === 'sleep' ? 5.0 : 2.6;
+      stageTeam.triggerDemo(mv.id, duration);
+      store.emit('demo', { clip: mv.id, duration, fromPanel: true });
     };
     movesEl.appendChild(btn);
   }
@@ -236,7 +244,7 @@ function initUI() {
   $$('#mode-seg button').forEach((b) => {
     b.onclick = () => store.set({ behaviorMode: b.dataset.mode });
   });
-  $$('#dock-row button').forEach((b) => {
+  $$('#dock-row [data-dock]').forEach((b) => {
     b.onclick = () => store.emit('dock', { corner: b.dataset.dock });
   });
 
@@ -271,7 +279,7 @@ function initUI() {
   $('#opt-textop').oninput = (e) => store.set({ textOpacityPct: Number(e.target.value) });
   $$('#speed-seg button').forEach((b) => (b.onclick = () => store.set({ speedMode: b.dataset.speed })));
   $$('#fps-seg button').forEach((b) => (b.onclick = () => store.set({ fpsCap: Number(b.dataset.fps) })));
-  $('#opt-fullscreen').onchange = (e) => store.set({ hideInFullscreen: e.target.checked });
+  initDesktopControls(store, $);
 
   $$('#mark-seg button').forEach((b) => (b.onclick = () => store.set({ mark: b.dataset.mark })));
   $('#mark-match').onclick = () => {
@@ -306,11 +314,6 @@ function initUI() {
     b.onclick = () => { viewerState.speed = Number(b.dataset.spd); syncViewerControls(); };
   });
 
-  $$('#sheet-paopao-seg button').forEach((b) => {
-    b.onclick = () => {
-      renderSheetDrawer(b.dataset.spaopao);
-    };
-  });
   $('#btn-dl-sheet').onclick = () => {
     const canvas = $('#sheet-canvas');
     const a = document.createElement('a');
@@ -377,54 +380,32 @@ function renderSheetDrawer(paopaoId) {
   });
 }
 
-let thumbnailKey;
-let pendingThumbnails;
+const thumbnailKeys = new WeakMap();
 
 function scheduleThumbnails(cfg) {
-  const key = JSON.stringify([cfg.paopao, cfg.lit, cfg.outlineScale, cfg.stickerBorder, cfg.customColors]);
-  if (key === thumbnailKey) return;
-  thumbnailKey = key;
-  for (const card of $$('#quick-paopaos .paopao-card')) {
-    card.classList.toggle('active', card.dataset.paopao === cfg.paopao);
+  function update(canvas, id, column, pose, opts) {
+    const appearance = renderOptsFor(id, cfg);
+    const key = JSON.stringify([id, column, appearance]);
+    if (thumbnailKeys.get(canvas) === key) return;
+    thumbnailKeys.set(canvas, key);
+    PaopaoRig.draw(canvas.getContext('2d'), pose(), { thumbnail: true, column, ...appearance, ...opts });
   }
-  if (!pendingThumbnails) requestAnimationFrame(() => requestAnimationFrame(drawNextThumbnail));
-  pendingThumbnails = thumbnails(cfg);
-}
 
-function drawNextThumbnail() {
-  if (pendingThumbnails.next().done) pendingThumbnails = null;
-  else requestAnimationFrame(drawNextThumbnail);
-}
-
-function* thumbnails(cfg) {
-
-  const meCanvas = $('#me canvas');
-  const meCtx = meCanvas.getContext('2d');
-  meCtx.clearRect(0, 0, meCanvas.width, meCanvas.height);
-  const ap = restPose(); ap.yaw = -24 * DEG2RAD;
-  PaopaoRig.draw(meCtx, ap, { ...renderOptsFor(cfg.paopao, cfg), width: 104, height: 104, x: 52, y: 72, scale: 1.15, groundShadow: false });
-
-  yield;
+  update($('#me canvas'), cfg.paopao, 0, () => ({ ...restPose(), yaw: -24 * DEG2RAD }),
+    { width: 104, height: 104, x: 52, y: 72, scale: 1.15, groundShadow: false });
   for (const card of $$('#quick-paopaos .paopao-card')) {
     const id = card.dataset.paopao;
-
-    const c = card.querySelector('canvas');
-    const ctx = c.getContext('2d');
-    ctx.clearRect(0, 0, c.width, c.height);
-    const p = restPose(); p.yaw = -30 * DEG2RAD;
-    PaopaoRig.draw(ctx, p, { ...renderOptsFor(id, cfg), width: 112, height: 112, x: 56, y: 78, scale: 1.08, groundShadow: true });
-    yield;
+    card.classList.toggle('active', id === cfg.paopao);
+    update(card.querySelector('canvas'), id, 1, () => ({ ...restPose(), yaw: -30 * DEG2RAD }),
+      { width: 112, height: 112, x: 56, y: 78, scale: 1.08, groundShadow: true });
   }
 
   for (const btn of $$('#moves .move-btn')) {
-    const mv = QUICK_MOVES.find((m) => m.id === btn.dataset.clip);
-    const c = btn.querySelector('canvas');
-    const ctx = c.getContext('2d');
-    ctx.clearRect(0, 0, c.width, c.height);
-    const p = CLIPS[mv.id].pose(mv.u, cfg.paopao);
-    p.yaw = -32 * DEG2RAD;
-    PaopaoRig.draw(ctx, p, { ...renderOptsFor(cfg.paopao, cfg), width: 160, height: 140, x: 80, y: 100, scale: 0.96, groundShadow: true, enableFx: true });
-    yield;
+    const index = QUICK_MOVES.findIndex(m => m.id === btn.dataset.clip);
+    const mv = QUICK_MOVES[index];
+    update(btn.querySelector('canvas'), cfg.paopao, index + 2,
+      () => ({ ...CLIPS[mv.id].pose(mv.u, cfg.paopao), yaw: -32 * DEG2RAD }),
+      { width: 160, height: 140, x: 80, y: 100, scale: 0.96, groundShadow: true, enableFx: true });
   }
 }
 
@@ -442,15 +423,14 @@ function drawMarkPreviews() {
 }
 
 let bridgeRequest = 0;
+let bridgeKey;
 async function refreshBridgeCard() {
   const request = ++bridgeRequest;
   const stripEl = $('#status-strip');
   const actionsEl = $('#bridge-actions');
-  stripEl.innerHTML = `<span class="badge ok">${PaopaoRig.backend === 'webgl-3d-sdf' ? 'WebGL 3D SDF' : 'CPU 3D SDF'}</span>`;
-  actionsEl.innerHTML = '';
-
+  const rendererBadge = `<span class="badge ok">${PaopaoRig.backend === 'webgl-3d-sdf' ? 'WebGL 3D SDF' : 'CPU 3D SDF'}</span>`;
   if (!store.isTauri) {
-    stripEl.innerHTML += `<span class="badge">Web</span>`;
+    stripEl.innerHTML = rendererBadge + `<span class="badge">Web</span>`;
     actionsEl.innerHTML = `<a class="action-link" href="./overlay.html">全屏试玩</a>`;
     return;
   }
@@ -458,7 +438,11 @@ async function refreshBridgeCard() {
   try {
     const st = await store.invoke('get_bridge_status');
     if (request !== bridgeRequest) return;
-    stripEl.innerHTML += `<span class="badge ${st?.connected ? 'ok' : 'warn'}">${st?.backend || 'Linux'}: ${st?.connected ? '已连接' : '未连接'}</span>`;
+    const key = JSON.stringify([rendererBadge, st?.connected, st?.backend, st?.message, st?.canInstallGnomeExt, st?.extensionInstalled]);
+    if (bridgeKey === key) return;
+    bridgeKey = key;
+    actionsEl.replaceChildren();
+    stripEl.innerHTML = rendererBadge + `<span class="badge ${st?.connected ? 'ok' : 'warn'}">${st?.backend || 'Linux'}: ${st?.connected ? '已连接' : '未连接'}</span>`;
     if (st?.message) actionsEl.textContent = st.message;
     if (st?.canInstallGnomeExt) {
       const btn = document.createElement('button');
@@ -482,6 +466,7 @@ async function refreshBridgeCard() {
           return;
         }
         btn.disabled = false;
+        bridgeKey = null;
         refreshBridgeCard();
       };
       actionsEl.appendChild(btn);
@@ -490,6 +475,7 @@ async function refreshBridgeCard() {
 }
 
 function syncUI(cfg) {
+  PaopaoRig.prepareMotion(cfg, stageTeam.ids);
   const info = getPaopao(cfg.paopao);
   document.documentElement.style.setProperty('--accent', info.accentSwatch);
   $('#hero-title').textContent = `${info.name} · ${info.enName}`;
@@ -532,7 +518,7 @@ function syncUI(cfg) {
   $('#lbl-textop').textContent = `${cfg.textOpacityPct}%`;
   $$('#speed-seg button').forEach((b) => b.classList.toggle('active', b.dataset.speed === cfg.speedMode));
   $$('#fps-seg button').forEach((b) => b.classList.toggle('active', Number(b.dataset.fps) === cfg.fpsCap));
-  $('#opt-fullscreen').checked = cfg.hideInFullscreen;
+
 
   $$('#mark-seg button').forEach((b) => b.classList.toggle('active', b.dataset.mark === cfg.mark));
   $('#mark-look-box').style.display = cfg.mark === 'own' ? 'none' : 'flex';
@@ -548,8 +534,9 @@ function syncUI(cfg) {
   $('#opt-sound').checked = cfg.sound;
   $('#opt-vol').value = Math.round(cfg.volume * 100);
   $('#lbl-vol').textContent = `${Math.round(cfg.volume * 100)}%`;
-  $('#lbl-hotkey').textContent = cfg.hotkey || '未设置';
 
+
+  if (!stageSound()) audio.syncLoop('');
   audio.setConfig({ enabled: cfg.sound, volume: cfg.volume, paopao: cfg.paopao });
   scheduleThumbnails(cfg);
   if (activeDrawer === 'drawer-prefs') drawMarkPreviews();
@@ -558,8 +545,23 @@ function syncUI(cfg) {
 
 const shouldRender = createFrameGate();
 let lastTs = performance.now();
+let stageFrame = null;
+let lastStageClip = null;
+function syncStage() {
+  if (document.hidden || activeDrawer === 'drawer-sheet') {
+    if (stageFrame !== null) cancelAnimationFrame(stageFrame);
+    stageFrame = null;
+    audio.syncLoop('');
+  } else if (stageFrame === null) {
+    lastTs = performance.now();
+    stageFrame = requestAnimationFrame(stageLoop);
+  }
+}
+
+document.addEventListener('visibilitychange', syncStage);
+
 function stageLoop(ts) {
-  requestAnimationFrame(stageLoop);
+  stageFrame = requestAnimationFrame(stageLoop);
   if (!shouldRender(ts, store.now.fpsCap)) return;
   const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
   lastTs = ts;
@@ -608,7 +610,8 @@ function stageLoop(ts) {
     const box = Math.round(Math.min(pw, ph) * 0.72);
     PaopaoRig.draw(stageCtx, pose, {
       ...renderOptsFor(cfg.paopao, cfg),
-      live: /Windows/i.test(globalThis.navigator?.userAgent) && store.isTauri,
+      live: true,
+      state: viewerState.clip,
       width: box,
       height: box,
       dstWidth: box,
@@ -621,9 +624,13 @@ function stageLoop(ts) {
 
     const denom = clip.loop ? clip.frames : Math.max(1, clip.frames - 1);
     const frameIdx = Math.min(clip.frames - 1, Math.round(u * denom));
-    $('#v-scrub').value = String(frameIdx);
-    $('#v-frame').textContent = `${frameIdx + 1} / ${clip.frames}`;
-    stageStateEl.textContent = clip.label;
+    const count = `${frameIdx + 1} / ${clip.frames}`;
+    if ($('#v-frame').textContent !== count) {
+      $('#v-scrub').value = String(frameIdx);
+      $('#v-frame').textContent = count;
+    }
+    lastStageClip = null;
+    if (stageStateEl.textContent !== clip.label) stageStateEl.textContent = clip.label;
     return;
   }
 
@@ -642,11 +649,14 @@ function stageLoop(ts) {
   stageInput.scrollDelta = 0;
 
   const out = members[0];
-  if (cfg.sound) audio.syncLoop(out.state);
+  if (stageSound()) audio.syncTeamLoops(members);
 
-  for (const member of members.reverse()) PaopaoRig.draw(stageCtx, member.pose, {
+  for (const member of depthOrder(members)) PaopaoRig.draw(stageCtx, member.pose, {
     ...renderOptsFor(member.paopao, cfg),
-    live: /Windows/i.test(globalThis.navigator?.userAgent) && store.isTauri,
+    slot: stageTeam.controllers[member.slot],
+    state: member.state,
+    phase: member.phase,
+    live: true,
     width: box,
     height: box,
     dstWidth: box,
@@ -659,7 +669,10 @@ function stageLoop(ts) {
   });
 
   const clipMeta = CLIPS[out.state];
-  stageStateEl.textContent = clipMeta ? clipMeta.label : out.state;
+  const label = clipMeta ? clipMeta.label : out.state;
+  if (lastStageClip === out.state) return;
+  lastStageClip = out.state;
+  stageStateEl.textContent = label;
   $$('#moves .move-btn').forEach((b) => b.classList.toggle('on', b.dataset.clip === out.state));
 }
 
@@ -667,14 +680,17 @@ initUI();
 initAutostart(store, $('#autostart-row'), $('#opt-autostart'), $('#autostart-hint'));
 syncViewerControls();
 store.on(syncUI);
+store.listen('demo', p => {
+  if (p?.clip && !p.fromPanel) stageTeam.triggerDemo(p.clip, p.duration);
+});
 syncUI(store.now);
 // Let WebKit paint the controls before compiling shaders or generating previews.
 requestAnimationFrame(() => {
-  requestAnimationFrame(stageLoop);
+  syncStage();
   requestAnimationFrame(() => {
     store.listen('bridge_status', refreshBridgeCard).then(refreshBridgeCard, refreshBridgeCard);
     const brandCtx = $('#brand-canvas').getContext('2d');
     const bp = restPose(); bp.yaw = -24 * DEG2RAD;
-    PaopaoRig.draw(brandCtx, bp, { paopao: 'dusk', width: 76, height: 76, x: 38, y: 52, scale: 1.12, groundShadow: false });
+    PaopaoRig.draw(brandCtx, bp, { thumbnail: true, column: 0, paopao: 'dusk', width: 104, height: 104, x: 52, y: 72, scale: 1.15, groundShadow: false, outlineScale: 1, stickerBorder: true });
   });
 });

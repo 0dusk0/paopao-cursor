@@ -20,6 +20,13 @@ function tell() {
   ].join(' '));
 }
 
+if (workspace.mouseWheelChanged && workspace.mouseWheelChanged.connect) {
+  workspace.mouseWheelChanged.connect(delta => {
+    const y = typeof delta === 'number' ? delta : delta && delta.y;
+    if (Number.isFinite(y) && y) callDBus(APP, '/', APP, 'Wheel', -y / 120);
+  });
+}
+
 rest.singleShot = true;
 rest.interval = 7;
 rest.timeout.connect(tell);
@@ -42,7 +49,8 @@ beat.start();
 tell();
 
 if (typeof registerShortcut === 'function') {
-  registerShortcut('PaopaoCursorToggle', 'Pause Paopao Cursor', 'Alt+Shift+D',
+  const keys = (typeof toggleKey === 'string' && toggleKey || 'Alt+Shift+D').replace('Super+', 'Meta+');
+  registerShortcut('PaopaoCursorToggle-' + keys, 'Pause Paopao Cursor', keys,
     () => callDBus(APP, '/', APP, 'Key'));
 }
 
@@ -59,4 +67,10 @@ if (typeof overlayPid !== 'undefined') {
   }
   workspace.windowAdded.connect(arrange);
   workspace.windowList().forEach(arrange);
+  if (workspace.virtualScreenGeometryChanged) {
+    workspace.virtualScreenGeometryChanged.connect(() => {
+      workspace.windowList().forEach(arrange);
+      tell();
+    });
+  }
 }

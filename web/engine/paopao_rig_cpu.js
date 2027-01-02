@@ -1,4 +1,7 @@
-import { smin, smax, sdEllipsoid, sdCap, sdSeg2D, evalDuskWaistRelief, evalBody } from './body_sdf.js';
+import {
+  smin, smax, sdEllipsoid, sdCap, sdSeg2D, sdBox2D,
+  spineOffset, evalDuskWaistRelief, evalLongNianBackSpikes, evalLongNianSash, evalBody,
+} from './body_sdf.js';
 import { FaceExpr, PI, TAU, clamp, lerp, smoothstep } from './paopao_pose.js';
 import { preparePaopaoFrame } from './paopao_frame.js';
 
@@ -193,6 +196,16 @@ function evalFeet(f, qx, qy, qz) {
 function evalTail(f, qx, qy, qz) {
   const pt = mulT3(f.tailBasis, qx - f.tailAnchor[0], qy - f.tailAnchor[1], qz - f.tailAnchor[2]);
   const px = pt[0], py = pt[1], pz = pt[2];
+  if (f.isLongNian) {
+    let dSweep = smin(sdCap(px, py, pz, f.tailCap[0]), sdCap(px, py, pz, f.tailCap[1]), 0.045);
+    dSweep = smin(dSweep, sdCap(px, py, pz, f.tailCap[2]), 0.030);
+    return smin(dSweep, sdCap(px, py, pz, f.twinTailFlame), 0.032);
+  }
+  if (f.isWang) {
+    let dSweep = smin(sdCap(px, py, pz, f.tailCap[0]), sdCap(px, py, pz, f.tailCap[1]), 0.048);
+    dSweep = smin(dSweep, sdCap(px, py, pz, f.tailCap[2]), 0.036);
+    return smin(dSweep, sdCap(px, py, pz, f.twinTailFlame), 0.034);
+  }
   let dSweep = smin(sdCap(px, py, pz, f.tailCap[0]), sdCap(px, py, pz, f.tailCap[1]), 0.055);
   dSweep = smin(dSweep, sdCap(px, py, pz, f.tailCap[2]), 0.040);
   let d = smin(sdEllipsoid(px, py - 0.03, pz + 0.13, 0.175, 0.145, 0.165), dSweep, 0.065);
@@ -205,6 +218,7 @@ function evalTail(f, qx, qy, qz) {
 }
 
 function evalTailSwirl(f, qx, qy, qz) {
+  if (f.isLongNian || f.isWang) return 0.0;
   const pt = mulT3(f.tailBasis, qx - f.tailAnchor[0], qy - f.tailAnchor[1], qz - f.tailAnchor[2]);
   const scx = pt[2] + 0.175, scy = pt[1] - 0.075;
   const sr = Math.hypot(scx, scy);
@@ -245,7 +259,36 @@ function evalLingTassel(f, qx, qy, qz) {
   return smin(dMain, dSplay, 0.018);
 }
 
+function evalWangTailStrap(f, qx, qy, qz) {
+  const pc = mulT3(f.leftCordBasis, qx - f.leftCordCenter[0], qy - f.leftCordCenter[1], qz - f.leftCordCenter[2]);
+  const radD = Math.abs(Math.hypot(pc[0], pc[2]) - 0.214) - 0.032;
+  const widD = Math.abs(pc[1]) - 0.056;
+  const dBand = Math.hypot(Math.max(radD, 0), Math.max(widD, 0)) + Math.min(Math.max(radD, widD), 0) - 0.009;
+  const bx = pc[0] - 0.252, by = pc[1], bz = pc[2] + 0.012;
+  const bq1 = Math.hypot(by * 1.12, bz * 0.88) - 0.050;
+  const bq2 = Math.hypot((by + 0.018) * 1.15, (bz - 0.016) * 0.92) - 0.036;
+  const dBuckle = Math.min(Math.hypot(bq1, bx) - 0.016, Math.hypot(bq2, bx - 0.006) - 0.013);
+  return [dBand, dBuckle];
+}
+
+function evalWangTasselParts(f, qx, qy, qz) {
+  const pt = mulT3(f.leftTagBasis, qx - f.leftTagAnchor[0], qy - f.leftTagAnchor[1], qz - f.leftTagAnchor[2]);
+  const px = pt[0], py = pt[1], pz = pt[2];
+  const dKnot = sdRoundBox(px - 0.004, py + 0.030, pz, 0.024, 0.038, 0.062, 0.014);
+  const d1 = sdCapRaw(px, py, pz,  0.005, -0.040, -0.028, 0.021,  0.011, -0.405, -0.084, 0.017);
+  const d2 = sdCapRaw(px, py, pz, -0.004, -0.040, -0.010, 0.022, -0.006, -0.440, -0.028, 0.018);
+  const d3 = sdCapRaw(px, py, pz,  0.005, -0.040,  0.010, 0.022,  0.008, -0.435,  0.030, 0.018);
+  const d4 = sdCapRaw(px, py, pz, -0.004, -0.040,  0.028, 0.021, -0.004, -0.392,  0.082, 0.017);
+  const dStrands = Math.min(Math.min(d1, d2), Math.min(d3, d4));
+  return [dKnot, dStrands];
+}
+
 function evalCord(f, qx, qy, qz) {
+  if (f.isLongNian) return 1e6;
+  if (f.isWang) {
+    const [dBand, dBuckle] = evalWangTailStrap(f, qx, qy, qz);
+    return dBand < dBuckle ? dBand : dBuckle;
+  }
   if (f.isLing) {
     const pc = mulT3(f.leftCordBasis, qx - f.leftCordCenter[0], qy - f.leftCordCenter[1], qz - f.leftCordCenter[2]);
     const dLoop = sdTorusY(pc[0], pc[1], pc[2], 0.197, 0.028);
@@ -271,10 +314,15 @@ function evalCord(f, qx, qy, qz) {
 }
 
 function evalTag(f, qx, qy, qz) {
+  if (f.isLongNian) return 1e6;
   if (f.isLing) {
     const dG = evalLingGourd(f, qx, qy, qz);
     const dT = evalLingTassel(f, qx, qy, qz);
     return dG < dT ? dG : dT;
+  }
+  if (f.isWang) {
+    const [dKnot, dStrands] = evalWangTasselParts(f, qx, qy, qz);
+    return smin(dKnot, dStrands, 0.012);
   }
   const pt = mulT3(f.leftTagBasis, qx - f.leftTagAnchor[0], qy - f.leftTagAnchor[1], qz - f.leftTagAnchor[2]);
   const halfY = f.isDusk ? 0.205 : f.isNian ? 0.188 : f.isSi ? 0.185 : 0.228;
@@ -286,6 +334,10 @@ function evalTag(f, qx, qy, qz) {
 function evalTagEdge(f, qx, qy, qz) {
   if (f.isLing) {
     return evalLingTassel(f, qx, qy, qz) < evalLingGourd(f, qx, qy, qz) ? 1.0 : 0.0;
+  }
+  if (f.isWang) {
+    const [dKnot, dStrands] = evalWangTasselParts(f, qx, qy, qz);
+    return dKnot < dStrands ? 1.0 : 0.0;
   }
   const pt = mulT3(f.leftTagBasis, qx - f.leftTagAnchor[0], qy - f.leftTagAnchor[1], qz - f.leftTagAnchor[2]);
   const halfY = f.isDusk ? 0.205 : f.isNian ? 0.188 : f.isSi ? 0.185 : 0.228;
@@ -302,7 +354,9 @@ function evalPart(f, part, qx, qy, qz) {
     case 0: d = evalBody(f, qx, qy, qz); break;
     case 1: d = evalHornPair(f, qx, qy, qz); break;
     case 2:
-      if (f.isDusk) {
+      if (f.isLongNian) {
+        d = 1e6;
+      } else if (f.isDusk) {
         d = sdCap(qx, qy, qz, f.knotCap);
       } else if (f.isNian) {
         const c = f.beadCenter;
@@ -316,16 +370,24 @@ function evalPart(f, part, qx, qy, qz) {
       } else if (f.isLing) {
         const c = f.beadCenter;
         d = sdEllipsoid(qx - c[0], qy - c[1], qz - c[2], 0.052, 0.050, 0.052);
+      } else if (f.isWang) {
+        const pb = mulT3(f.rightBeadBasis, qx - f.rightBeadCenter[0], qy - f.rightBeadCenter[1], qz - f.rightBeadCenter[2]);
+        d = Math.min(sdBeadRing13(pb[0], pb[1], pb[2], 0.232, 0.052), sdTorusY(pb[0], pb[1], pb[2], 0.232, 0.013));
       } else {
         const pb = mulT3(f.rightBeadBasis, qx - f.rightBeadCenter[0], qy - f.rightBeadCenter[1], qz - f.rightBeadCenter[2]);
         d = sdBeadRing13(pb[0], pb[1], pb[2], 0.182, 0.048);
       }
       break;
     case 3: {
+      if (f.spineBend) qx -= spineOffset(f.spineBend, qz);
       d = sdDorsal(qx, qy, qz, f.spikes[0]);
       for (let i = 1; i < f.numSpikes; i++) {
         const di = sdDorsal(qx, qy, qz, f.spikes[i]);
         if (di < d) d = di;
+      }
+      if (f.isLongNian) {
+        const db = evalLongNianBackSpikes(f, qx, qy, qz);
+        if (db < d) d = db;
       }
       break;
     }
@@ -409,23 +471,24 @@ function evalBodyAlbedo(f, px, py, pz, nx, ny, nz, aaWorld) {
       setCol(pal.blush, ba);
     }
 
+    const isNianLike = f.isNian || f.isLongNian;
     {
-      let browY = f.isNian ? 0.43 : f.isDusk ? 0.40 : 0.39;
-      if (expr === FaceExpr.Happy) browY = f.isNian ? 0.45 : 0.43;
+      let browY = isNianLike ? 0.43 : f.isDusk ? 0.40 : 0.39;
+      if (expr === FaceExpr.Happy) browY = isNianLike ? 0.45 : 0.43;
       if (expr === FaceExpr.Shock) browY = 0.46;
       if (expr === FaceExpr.Pounce) browY = 0.35;
       if (expr === FaceExpr.Sleep) browY = 0.29;
-      else if (expr === FaceExpr.Default) browY = lerp(0.29, f.isNian ? 0.43 : f.isDusk ? 0.40 : 0.39, f.pose.eyeOpen);
+      else if (expr === FaceExpr.Default) browY = lerp(0.29, isNianLike ? 0.43 : f.isDusk ? 0.40 : 0.39, f.pose.eyeOpen);
 
-      let bx = Math.abs(fx - lookX * 0.32) - (f.isSi ? 0.28 : f.isDusk ? 0.38 : 0.36);
+      let bx = Math.abs(fx - lookX * 0.32) - (f.isSi ? 0.28 : f.isWang ? 0.31 : f.isDusk ? 0.38 : 0.36);
       let by = fy - lookY * 0.32 - browY;
-      if (f.isNian && expr !== FaceExpr.Sleep && expr !== FaceExpr.Shock && expr !== FaceExpr.Happy) {
+      if (isNianLike && expr !== FaceExpr.Sleep && expr !== FaceExpr.Shock && expr !== FaceExpr.Happy) {
         const rx = bx * 0.956 + by * 0.292;
         const ry = -bx * 0.292 + by * 0.956;
         bx = rx; by = ry;
       }
-      const rxR = f.isSi ? 0.098 : f.isDusk ? 0.105 : f.isLing ? 0.112 : 0.122;
-      const ryR = f.isSi ? 0.084 : f.isDusk ? 0.085 : 0.078;
+      const rxR = f.isSi ? 0.098 : f.isWang ? 0.098 : f.isDusk ? 0.105 : f.isLing ? 0.112 : 0.122;
+      const ryR = f.isSi ? 0.084 : f.isWang ? 0.072 : f.isDusk ? 0.085 : 0.078;
       const dBrow = (Math.hypot(bx / rxR, by / ryR) - 1.0) * 0.092;
       const fillA = (1.0 - smoothstep(-aa, aa, dBrow)) * faceFade;
       const rimA = (1.0 - smoothstep(0.0, aa + 0.015, Math.abs(dBrow))) * faceFade;
@@ -438,7 +501,7 @@ function evalBodyAlbedo(f, px, py, pz, nx, ny, nz, aaWorld) {
 
     const ax = Math.abs(fx);
     const fxL = fx - lookX;
-    const ex = Math.abs(fxL) - (f.isSi ? 0.43 : 0.45);
+    const ex = Math.abs(fxL) - (f.isSi ? 0.43 : f.isWang ? 0.42 : 0.45);
     const ey = fy - lookY;
 
     if (expr === FaceExpr.Default) {
@@ -448,26 +511,29 @@ function evalBodyAlbedo(f, px, py, pz, nx, ny, nz, aaWorld) {
         const dWink = sdSeg2D(exW, ey, -0.172, -0.112, 0.172, -0.068) - 0.036;
         setCol(pal.inkDark, (1.0 - smoothstep(-aa, aa, dWink)) * faceFade, true);
       } else {
-        const halfW = f.isNian ? 0.186 : f.isSi ? 0.202 : f.isLing ? 0.200 : 0.196;
-        const botCapCenterY = f.isNian ? -0.190 : f.isDusk ? -0.186 : f.isLing ? -0.182 : -0.172;
-        const topOpenY = f.isNian ? 0.182 : f.isSi ? 0.156 : f.isDusk ? 0.148 : f.isLing ? 0.145 : 0.135;
+        const halfW = isNianLike ? 0.186 : f.isSi ? 0.202 : f.isLing ? 0.200 : f.isWang ? 0.198 : 0.196;
+        const botCapCenterY = isNianLike ? -0.190 : f.isWang ? -0.212 : f.isDusk ? -0.186 : f.isLing ? -0.182 : -0.172;
+        const topOpenY = isNianLike ? 0.182 : f.isSi ? 0.156 : f.isWang ? 0.160 : f.isDusk ? 0.148 : f.isLing ? 0.145 : 0.135;
         const topClosedY = -0.235;
         const curTopY = lerp(topClosedY, topOpenY, open01);
-        const lidSlope = f.isNian ? (0.37 * open01) : f.isSi ? (0.21 * open01) : f.isLing ? (-0.11 * open01) : 0.0;
+        const lidSlope = isNianLike ? (0.37 * open01) : f.isSi ? (0.21 * open01) : f.isLing ? (-0.11 * open01) : 0.0;
 
         if (open01 > 0.08) {
-          const capTopPad = f.isNian ? 0.12 : f.isSi ? 0.08 : 0.05;
+          const capTopPad = isNianLike ? 0.12 : f.isSi ? 0.08 : 0.05;
           const dCap = sdSeg2D(ex, ey, 0, topOpenY + capTopPad, 0, botCapCenterY) - halfW;
           const dClip = (ey - (curTopY + lidSlope * ex)) / Math.hypot(1.0, lidSlope);
           const dEyeShape = Math.max(dCap, dClip);
           const eyeFillA = (1.0 - smoothstep(-aa, aa, dEyeShape)) * faceFade;
 
+          const wangWhiteEye = f.isWang && fxL < 0.0;
           let eyeCol;
           if (f.customEye) {
-            eyeCol = f.customEye;
+            eyeCol = wangWhiteEye ? mixC(f.customEye, [0.96, 0.95, 0.92], 0.75) : f.customEye;
           } else {
             const gT = clamp((ey - (botCapCenterY - halfW)) / Math.max(topOpenY - (botCapCenterY - halfW), 0.1), 0, 1);
-            eyeCol = mixC(pal.eyeBot || pal.eyeFill, pal.eyeTop || pal.eyeFill, gT);
+            eyeCol = wangWhiteEye
+              ? mixC(pal.eyeWhiteBot, pal.eyeWhiteTop, gT)
+              : mixC(pal.eyeBot || pal.eyeFill, pal.eyeTop || pal.eyeFill, gT);
           }
           setCol(eyeCol, eyeFillA, false, true);
 
@@ -478,20 +544,20 @@ function evalBodyAlbedo(f, px, py, pz, nx, ny, nz, aaWorld) {
             const glA = (1.0 - smoothstep(-aa * 0.7, aa * 0.7, dGlint)) * eyeFillA * 0.28;
             setCol([0.96, 0.995, 1.0], Math.max(hiA, glA), false, true);
           } else {
-            const dOutline = Math.abs(dEyeShape) - ((f.isDusk || f.isLing) ? 0.021 : 0.019);
+            const dOutline = Math.abs(dEyeShape) - (f.isWang ? 0.024 : (f.isDusk || f.isLing) ? 0.021 : 0.019);
             const outA = (1.0 - smoothstep(-aa, aa, dOutline)) * faceFade;
-            setCol(pal.inkDark, outA, true);
+            setCol(wangWhiteEye ? pal.eyeGoldRim : pal.inkDark, outA, !wangWhiteEye, wangWhiteEye);
           }
         }
 
-        const archAmt = f.isNian ? lerp(0.015, -0.008, open01)
+        const archAmt = isNianLike ? lerp(0.015, -0.008, open01)
           : f.isSi ? lerp(0.032, -0.008, open01)
-          : (f.isDusk || f.isLing) ? lerp(0.040, -0.010, open01)
+          : (f.isDusk || f.isLing || f.isWang) ? lerp(0.040, -0.010, open01)
           : lerp(0.055, -0.028, open01);
         const arch = archAmt * (ex * ex) / (halfW * halfW);
-        const lidInW = halfW + (f.isNian ? 0.030 : f.isSi ? 0.038 : lerp(0.030, (f.isDusk || f.isLing) ? 0.064 : 0.055, open01));
-        const lidOutW = halfW + (f.isNian ? lerp(0.035, 0.074, open01) : f.isSi ? lerp(0.032, 0.058, open01) : lerp(0.030, (f.isDusk || f.isLing) ? 0.070 : 0.055, open01));
-        const lidThick = lerp(0.032, (f.isDusk || f.isSi || f.isLing) ? 0.047 : 0.043, open01);
+        const lidInW = halfW + (isNianLike ? 0.030 : f.isSi ? 0.038 : lerp(0.030, (f.isDusk || f.isLing || f.isWang) ? 0.064 : 0.055, open01));
+        const lidOutW = halfW + (isNianLike ? lerp(0.035, 0.074, open01) : f.isSi ? lerp(0.032, 0.058, open01) : lerp(0.030, (f.isDusk || f.isLing || f.isWang) ? 0.070 : 0.055, open01));
+        const lidThick = lerp(0.032, (f.isDusk || f.isSi || f.isLing || f.isWang) ? 0.047 : 0.043, open01);
         const dLid = sdSeg2D(
           ex, ey - arch,
           -lidInW, curTopY + 0.008 - lidSlope * lidInW,
@@ -527,7 +593,7 @@ function evalBodyAlbedo(f, px, py, pz, nx, ny, nz, aaWorld) {
       const dSp = Math.min(Math.max(dTurn - 0.019, sr - 0.194), sr - 0.022);
       setCol(pal.inkDark, (1.0 - smoothstep(-aa, aa, dSp)) * faceFade, true);
     } else if (expr === FaceExpr.Sleep) {
-      const dArc = f.isNian
+      const dArc = isNianLike
         ? sdArc2D(ex, ey, 0, -0.04, 0.205, -0.80 * PI, -0.20 * PI) - 0.034
         : sdArc2D(ex, ey, 0, -0.02, 0.24, -0.70 * PI, -0.30 * PI) - 0.032;
       setCol(pal.inkDark, (1.0 - smoothstep(-aa, aa, dArc)) * faceFade, true);
@@ -540,7 +606,7 @@ function evalBodyAlbedo(f, px, py, pz, nx, ny, nz, aaWorld) {
       setCol(pal.inkDark, (1.0 - smoothstep(-aa, aa, Math.abs(dTongue * 0.14) - 0.022)) * belowLip * faceFade, true);
       const dW = sdArc2D(ax, fy, 0.100, -0.255, 0.100, -0.92 * PI, -0.08 * PI) - 0.025;
       setCol(pal.inkDark, (1.0 - smoothstep(-aa, aa, dW)) * faceFade, true);
-      if (f.isNian || f.isSi) {
+      if (isNianLike || f.isSi) {
         const dFang = sdTriangle2D(fx, fy, 0.052, -0.338, 0.126, -0.332, 0.090, -0.440);
         setCol([1, 1, 1], (1.0 - smoothstep(-aa, aa, dFang)) * faceFade, false, true);
         setCol(pal.inkDark, (1.0 - smoothstep(-aa, aa, Math.abs(dFang) - 0.014)) * faceFade * 0.90, true);
@@ -557,6 +623,9 @@ function evalBodyAlbedo(f, px, py, pz, nx, ny, nz, aaWorld) {
 
       const dPout = sdArc2D(fx, fy, 0.0, -0.445, 0.098, 0.18 * PI, 0.82 * PI) - 0.024;
       setCol(pal.inkDark, (1.0 - smoothstep(-aa, aa, dPout)) * faceFade, true);
+    } else if (f.isWang) {
+      const dFrown = sdSeg2D(ax, fy, 0.0, -0.312, 0.078, -0.366) - 0.021;
+      setCol(pal.inkDark, (1.0 - smoothstep(-aa, aa, dFrown)) * faceFade, true);
     } else {
       if (f.isLing && expr !== FaceExpr.Sleep) {
         const bx0 = fx + 0.155, by0 = fy + 0.285;
@@ -568,7 +637,7 @@ function evalBodyAlbedo(f, px, py, pz, nx, ny, nz, aaWorld) {
       }
       const dW = sdArc2D(ax, fy, 0.088, -0.292, 0.088, -0.92 * PI, -0.10 * PI) - 0.022;
       setCol(pal.inkDark, (1.0 - smoothstep(-aa, aa, dW)) * faceFade, true);
-      if (f.isNian && expr === FaceExpr.Sleep) {
+      if (isNianLike && expr === FaceExpr.Sleep) {
         const dLine = sdSeg2D(fx, fy, 0.125, -0.355, 0.145, -0.468) - 0.024;
         const dDrop = Math.hypot((fx - 0.148) / 0.056, (fy + 0.492) / 0.064) - 1.0;
         const dDrool = Math.min(dLine, dDrop * 0.056);
@@ -628,6 +697,26 @@ function evalBodyAlbedo(f, px, py, pz, nx, ny, nz, aaWorld) {
         }
       }
     }
+  } else if (f.isLongNian) {
+    const centerZ = lerp(0.46, 0.14, f.longAmt);
+    const centerY = lerp(0.47, 1.50, f.longAmt);
+    const dz = qz - centerZ, dy = qy - centerY;
+    const uLocal = dz * f.waistCos + dy * f.waistSin;
+    const vLocal = -dz * f.waistSin + dy * f.waistCos;
+    if (Math.abs(uLocal) < 0.21) {
+      const halfW = 0.142;
+      const x = -uLocal / halfW;
+      const ax = Math.abs(qx - spineOffset(f.spineBend, qz));
+      const s = (ax + Math.abs(vLocal) < 1e-5) ? 0.0 : Math.atan2(ax, vLocal) * 0.37;
+      const y = (0.55 - s) / halfW;
+      const dSash = evalLongNianSash(x, y) * halfW;
+      const aa = Math.max(0.007, aaWorld * 1.35);
+      const sashA = 1.0 - smoothstep(-aa, aa, dSash);
+      if (sashA > 0.005) {
+        const sashBase = f.customAccent ? f.customAccent.base : pal.sashRed;
+        setCol(sashBase, sashA, false, true);
+      }
+    }
   } else if (f.isSi) {
 
     if (Math.abs(nx) > 0.42) {
@@ -671,6 +760,26 @@ function evalBodyAlbedo(f, px, py, pz, nx, ny, nz, aaWorld) {
       setCol(pal.checkFill, (1.0 - smoothstep(-aa, aa, minD)) * sideFade);
       setCol(pal.checkEdge, (1.0 - smoothstep(-aa, aa, Math.abs(minD) - 0.009)) * sideFade * 0.85);
     }
+  } else if (f.isWang && Math.abs(nx) > 0.42) {
+    const centerZ = lerp(-0.15, 0.04, f.longAmt);
+    const centerY = lerp(0.44, 0.64, f.longAmt);
+    const dz = qz - centerZ, dy = qy - centerY;
+    const u = dz * f.waistCos + dy * f.waistSin;
+    const v = -dz * f.waistSin + dy * f.waistCos;
+    if (Math.abs(u) < 0.27 && Math.abs(v) < 0.27) {
+      const sideFade = smoothstep(0.42, 0.62, Math.abs(nx));
+      const aa = Math.max(0.007, aaWorld * 1.35);
+      const dH = sdSeg2D(u, v, -0.215, 0.0, 0.215, 0.0) - 0.017;
+      const dV = sdSeg2D(u, v, 0.0, -0.220, 0.0, 0.220) - 0.017;
+      const dHub = (Math.abs(u) + Math.abs(v)) * 0.7071 - 0.068;
+      const dStar = smin(Math.min(dH, dV), dHub, 0.018);
+      const dHole = 0.032 - Math.hypot(u, v);
+      const dAll = Math.max(dStar, dHole);
+      const fillCol = f.customAccent ? f.customAccent.base : pal.waistFill;
+      const edgeCol = f.customAccent ? f.customAccent.shad : pal.waistEdge;
+      setCol(fillCol, (1.0 - smoothstep(-aa, aa, dAll)) * sideFade * 0.94, false, true);
+      setCol(edgeCol, (1.0 - smoothstep(-aa, aa, Math.abs(dAll) - 0.007)) * sideFade * 0.72, false, true);
+    }
   }
 
   return { col, inkMask, accentMask };
@@ -707,10 +816,13 @@ function shadeHit(f, h, aaWorld) {
       const baseShad = [base[0] * 0.72, base[1] * 0.74, base[2] * 0.78];
       lit = res.accentMask > 0.2 ? mixC(baseLit, [1, 0.96, 0.88], warmC * 0.25) : mixC(bodyLit, baseLit, 0.35);
       shad = res.accentMask > 0.2 ? baseShad : mixC(bodyShad, baseShad, 0.35);
-    } else if (f.isNian) {
+    } else if (f.isNian || f.isLongNian) {
       const redC = clamp((base[0] - base[2]) * 2.2, 0, 1);
       lit = mixC(mixC(base, [1, 1, 1], 0.35), pal.redLit, redC);
       shad = mixC([base[0] * 0.895, base[1] * 0.870, base[2] * 0.850], pal.redShad, redC * 0.80);
+    } else if (f.isWang) {
+      lit = mixC(base, [1, 1, 1], 0.32);
+      shad = [base[0] * 0.880, base[1] * 0.872, base[2] * 0.862];
     } else {
       lit = mixC(base, [1, 1, 1], 0.35);
       shad = [base[0] * 0.855, base[1] * 0.885, base[2] * 0.915];
@@ -722,7 +834,12 @@ function shadeHit(f, h, aaWorld) {
       base = acc ? acc.base : mixC(pal.accentBase, pal.accentLit, tipGlow);
       lit = acc ? acc.lit : pal.accentLit;
       shad = acc ? acc.shad : pal.accentShad;
-    } else if (f.isNian) {
+    } else if (f.isWang) {
+      const tipGlow = smoothstep(0.55, 0.95, clamp(h.aux, 0, 1)) * 0.14;
+      base = mixC(pal.hornBase, pal.hornLit, tipGlow);
+      lit = pal.hornLit;
+      shad = pal.hornShad;
+    } else if (f.isNian || f.isLongNian) {
       const acc = f.customAccent;
       const tipGlow = smoothstep(0.55, 0.95, clamp(h.aux, 0, 1)) * 0.25;
       base = acc ? acc.base : mixC(pal.redBase, [0.91, 0.35, 0.20], tipGlow);
@@ -769,6 +886,18 @@ function shadeHit(f, h, aaWorld) {
         base = pal.blueBase; lit = pal.blueLit; shad = pal.blueShad;
       }
       isGlossyBead = true;
+    } else if (f.isWang) {
+      const qx = h.px * f.invStXZ, qy = h.py * f.invSqY, qz = h.pz * f.invStXZ;
+      const pb = mulT3(f.rightBeadBasis, qx - f.rightBeadCenter[0], qy - f.rightBeadCenter[1], qz - f.rightBeadCenter[2]);
+      const ang = Math.atan2(pb[2], pb[0]);
+      const k = ((Math.round(ang * (13.0 / TAU)) % 13) + 13) % 13;
+      const isWhite = (k === 1 || k === 5 || k === 9) && sdBeadRing13(pb[0], pb[1], pb[2], 0.232, 0.052) <= sdTorusY(pb[0], pb[1], pb[2], 0.232, 0.013) + 0.004;
+      if (isWhite) {
+        base = pal.beadWhiteBase; lit = pal.beadWhiteLit; shad = pal.beadWhiteShad;
+      } else {
+        base = pal.beadBlackBase; lit = pal.beadBlackLit; shad = pal.beadBlackShad;
+      }
+      isGlossyBead = true;
     } else {
       base = pal.beadBase; lit = pal.beadLit; shad = pal.beadShad;
       isGlossyBead = true;
@@ -777,6 +906,15 @@ function shadeHit(f, h, aaWorld) {
     if (f.isLing && Math.hypot(h.px * f.invStXZ - f.leftCordCenter[0],
         h.py * f.invSqY - f.leftCordCenter[1], h.pz * f.invStXZ - f.leftCordCenter[2]) < 0.227) {
       base = pal.tasselBase; lit = pal.tasselLit; shad = pal.tasselShad;
+      isGlossyBead = true;
+    } else if (f.isWang) {
+      const qx = h.px * f.invStXZ, qy = h.py * f.invSqY, qz = h.pz * f.invStXZ;
+      const [dBand, dBuckle] = evalWangTailStrap(f, qx, qy, qz);
+      if (dBuckle < dBand + 0.004) {
+        base = pal.buckleBase; lit = pal.buckleLit; shad = pal.buckleShad;
+      } else {
+        base = pal.strapBase; lit = pal.strapLit; shad = pal.strapShad;
+      }
       isGlossyBead = true;
     } else if (f.isSi) {
       base = pal.blueBase; lit = pal.blueLit; shad = pal.blueShad;
@@ -864,6 +1002,19 @@ function shadeHit(f, h, aaWorld) {
         lit = pal.tasselLit;
         shad = pal.tasselShad;
       }
+    } else if (f.isWang) {
+      if (h.aux > 0.5) {
+        base = mixC(pal.tasselBase, pal.tasselLit, 0.20);
+        lit = pal.tasselLit;
+        shad = pal.tasselShad;
+      } else {
+        const qx = h.px * f.invStXZ, qy = h.py * f.invSqY, qz = h.pz * f.invStXZ;
+        const pt = mulT3(f.leftTagBasis, qx - f.leftTagAnchor[0], qy - f.leftTagAnchor[1], qz - f.leftTagAnchor[2]);
+        const rib = 0.5 + 0.5 * Math.sin(pt[2] * 92.0);
+        base = mixC(pal.tasselShad, pal.tasselBase, 0.72 + 0.28 * rib);
+        lit = pal.tasselLit;
+        shad = pal.tasselShad;
+      }
     } else {
       const qx = h.px * f.invStXZ, qy = h.py * f.invSqY, qz = h.pz * f.invStXZ;
       const pt = mulT3(f.leftTagBasis, qx - f.leftTagAnchor[0], qy - f.leftTagAnchor[1], qz - f.leftTagAnchor[2]);
@@ -880,7 +1031,7 @@ function shadeHit(f, h, aaWorld) {
       base = acc ? acc.base : pal.accentBase;
       lit = acc ? acc.lit : pal.accentLit;
       shad = acc ? acc.shad : pal.accentShad;
-    } else if (f.isNian) {
+    } else if (f.isNian || f.isLongNian) {
       const acc = f.customAccent;
       base = acc ? acc.base : pal.redBase;
       lit = acc ? acc.lit : pal.redLit;
@@ -890,15 +1041,33 @@ function shadeHit(f, h, aaWorld) {
       base = acc ? acc.base : pal.greenBase;
       lit = acc ? acc.lit : pal.greenLit;
       shad = acc ? acc.shad : pal.greenShad;
+    } else if (f.isWang) {
+      if (h.mat === MAT_SPIKE) {
+        const acc = f.customAccent;
+        base = acc ? acc.base : pal.spikeBase;
+        lit = acc ? acc.lit : pal.spikeLit;
+        shad = acc ? acc.shad : pal.spikeShad;
+      } else {
+        const qx = h.px * f.invStXZ, qy = h.py * f.invSqY, qz = h.pz * f.invStXZ;
+        const d0 = sdEllipsoid(qx - f.footC[0][0], qy - f.footC[0][1], qz - f.footC[0][2], f.footR[0][0], f.footR[0][1], f.footR[0][2]);
+        const d1 = sdEllipsoid(qx - f.footC[1][0], qy - f.footC[1][1], qz - f.footC[1][2], f.footR[1][0], f.footR[1][1], f.footR[1][2]);
+        const d2 = sdEllipsoid(qx - f.footC[2][0], qy - f.footC[2][1], qz - f.footC[2][2], f.footR[2][0], f.footR[2][1], f.footR[2][2]);
+        const d3 = sdEllipsoid(qx - f.footC[3][0], qy - f.footC[3][1], qz - f.footC[3][2], f.footR[3][0], f.footR[3][1], f.footR[3][2]);
+        if (d0 <= Math.min(d1, Math.min(d2, d3)) + 1e-4) {
+          base = pal.footGrayBase; lit = pal.footGrayLit; shad = pal.footGrayShad;
+        } else {
+          base = pal.footPeachBase; lit = pal.footPeachLit; shad = pal.footPeachShad;
+        }
+      }
     } else {
       base = pal.yelBase; lit = pal.yelLit; shad = pal.yelShad;
     }
   } else if (h.mat === MAT_TAIL) {
     const acc = f.customAccent;
-    base = acc ? acc.base : ((f.isDusk || f.isLing) ? pal.accentBase : pal.tailBase);
-    lit = acc ? acc.lit : ((f.isDusk || f.isLing) ? pal.accentLit : pal.tailLit);
-    shad = acc ? acc.shad : ((f.isDusk || f.isLing) ? pal.accentShad : pal.tailShad);
-    const swirl = acc ? acc.shad : ((f.isDusk || f.isLing) ? pal.accentSwirl : pal.tailSwirl);
+    base = (acc && !f.isWang) ? acc.base : ((f.isDusk || f.isLing) ? pal.accentBase : pal.tailBase);
+    lit = (acc && !f.isWang) ? acc.lit : ((f.isDusk || f.isLing) ? pal.accentLit : pal.tailLit);
+    shad = (acc && !f.isWang) ? acc.shad : ((f.isDusk || f.isLing) ? pal.accentShad : pal.tailShad);
+    const swirl = (acc && !f.isWang) ? acc.shad : ((f.isDusk || f.isLing) ? pal.accentSwirl : pal.tailSwirl);
     if (h.aux > 0.02) {
       base = mixC(base, swirl, h.aux * 0.88);
       lit = mixC(lit, shad, h.aux * 0.78);
@@ -940,7 +1109,7 @@ function shadeHit(f, h, aaWorld) {
     c = mixC(c, base, keepUnshaded);
   }
 
-  if (h.mat === MAT_TAG && !f.isDusk && !f.isLing) {
+  if (h.mat === MAT_TAG && !f.isDusk && !f.isLing && !f.isWang) {
     const borderW = Math.max(0.010, aaWorld * 1.15);
     const tagRim = 1.0 - smoothstep(0.0, borderW, h.aux);
     c = mixC(c, pal.outline, tagRim * (f.isSi ? 0.78 : 0.62));
@@ -1014,7 +1183,7 @@ function evalTrail(f, cx, cy) {
     return { col: c, a: outA * f.trailVis * 0.94 };
   }
 
-  if (f.isNian) {
+  if (f.isNian || f.isLongNian) {
     if (lx < -0.14 || lx > 1.04 * L + 0.08 || Math.abs(ly) > 0.52) return null;
     const ph = f.pose.fxPhase * 19.0;
     const s1 = Math.sin(ph), c1 = Math.cos(ph * 0.85);
@@ -1114,6 +1283,38 @@ function evalTrail(f, cx, cy) {
     c = mixC(c, pal.bodyLit, (1.0 - smoothstep(-aa, aa, dMist)) * invO * 0.90);
     c = mixC(c, pal.eyeTop, (1.0 - smoothstep(-aa, aa, dLav)) * invO * 0.88);
     c = mixC(c, pal.tasselLit, (1.0 - smoothstep(-aa, aa, dSparks)) * invO * 0.96);
+    return { col: c, a: outA * f.trailVis * 0.94 };
+  }
+
+  if (f.isWang) {
+    if (lx < -0.10 || lx > 1.06 * L + 0.08 || Math.abs(ly) > 0.48) return null;
+    const ph = f.pose.fxPhase * 15.0;
+    const w1 = 0.052 * Math.sin(lx * 7.6 - ph);
+    const w2 = 0.030 * Math.cos(lx * 11.2 - ph * 1.25);
+    const dInk = sdTaperedSeg2D(lx, ly - w1, 0.0, 0.0, 0.94 * L, 0.02 + w2, 0.172, 0.022);
+    const dPaper = sdTaperedSeg2D(lx, ly - w1 * 0.85, 0.04, 0.040, 0.80 * L, 0.05 + w2, 0.095, 0.015);
+    const dGold = sdTaperedSeg2D(lx, ly - w1 * 1.15, 0.06, -0.044, 0.70 * L, -0.035 - w2 * 0.65, 0.046, 0.008);
+    let dBlackStones = 1e5, dWhiteStones = 1e5;
+    for (let i = 0; i < 4; i++) {
+      const u = (f.pose.fxPhase * 2.1 + i * 0.25) % 1.0;
+      const sx = lerp(0.40, 0.96, u) * L;
+      const sy = ((i & 1) ? 0.22 : -0.20) + 0.048 * Math.sin(u * TAU + i * 1.7);
+      const sr = lerp(0.052, 0.020, u);
+      const dd = Math.hypot(lx - sx, ly - sy) - sr;
+      if (i & 1) { if (dd < dWhiteStones) dWhiteStones = dd; }
+      else { if (dd < dBlackStones) dBlackStones = dd; }
+    }
+    const dAll = Math.min(dInk, Math.min(dBlackStones, dWhiteStones));
+    const stickPad = f.stickerBorder ? 0.028 : 0.012;
+    const outA = 1.0 - smoothstep(-aa, aa, dAll - stickPad);
+    if (outA <= 0.01) return null;
+    const invO = 1.0 / Math.max(outA, 1e-4);
+    let c = f.stickerBorder ? mixC(pal.sticker, [0.16, 0.16, 0.17], (1.0 - smoothstep(-aa, aa, dAll)) * invO) : [0.16, 0.16, 0.17];
+    c = mixC(c, pal.bodyLit, (1.0 - smoothstep(-aa, aa, dPaper)) * invO * 0.90);
+    c = mixC(c, pal.spikeLit, (1.0 - smoothstep(-aa, aa, dGold)) * invO * 0.96);
+    c = mixC(c, pal.outline, (1.0 - smoothstep(-aa, aa, dWhiteStones - 0.012)) * invO * 0.85);
+    c = mixC(c, pal.beadWhiteBase, (1.0 - smoothstep(-aa, aa, dWhiteStones)) * invO * 0.98);
+    c = mixC(c, pal.beadBlackBase, (1.0 - smoothstep(-aa, aa, dBlackStones)) * invO * 0.98);
     return { col: c, a: outA * f.trailVis * 0.94 };
   }
 
@@ -1410,6 +1611,59 @@ function evalSleepPillowBg(f, cx, cy) {
     return { col: c, a: stickA };
   }
 
+  if (f.isWang) {
+    // Cozy miniature wooden Go board with black & white Go stones.
+    const qx0 = px - 0.04, qy0 = py + 0.02;
+    const cs = 0.966, sn = 0.259;
+    const qx = qx0 * cs - qy0 * sn;
+    const qy = (qx0 * sn + qy0 * cs) * 1.18;
+    const bx = Math.abs(qx) - 0.245, by = Math.abs(qy) - 0.200;
+    const dBoard = Math.hypot(Math.max(bx, 0), Math.max(by, 0)) + Math.min(Math.max(bx, by), 0) - 0.024;
+    const stickA = (1.0 - smoothstep(-aa, aa, dBoard - 0.038)) * env;
+    if (stickA <= 0.01) return null;
+    const invS = 1.0 / Math.max(stickA, 1e-4);
+    let c = mixC(pal.sticker, pal.outline, (1.0 - smoothstep(-aa, aa, dBoard - 0.016)) * env * invS);
+
+    const boardA = (1.0 - smoothstep(-aa, aa, dBoard)) * env;
+    if (boardA > 0.005) {
+      const shade = smoothstep(-0.20, 0.20, qy);
+      let bCol = mixC([0.74, 0.54, 0.30], [0.92, 0.76, 0.48], shade);
+      const gx = Math.abs(qx) - 0.180, gy = Math.abs(qy) - 0.144;
+      if (gx < 0.012 && gy < 0.012) {
+        const lineX = Math.abs(((qx + 0.180) % 0.090 + 0.090) % 0.090 - 0.045);
+        const lineY = Math.abs(((qy + 0.144) % 0.072 + 0.072) % 0.072 - 0.036);
+        const dLine = Math.min(Math.abs(lineX - 0.045), Math.abs(lineY - 0.036));
+        const gridA = (1.0 - smoothstep(0.003, 0.011, dLine)) * (1.0 - smoothstep(0.0, 0.010, Math.max(gx, gy)));
+        bCol = mixC(bCol, [0.22, 0.16, 0.10], gridA * 0.72);
+      }
+      const stones = [
+        [-0.090,  0.072, 0],
+        [ 0.000,  0.000, 1],
+        [ 0.090,  0.072, 1],
+        [ 0.000, -0.072, 0],
+        [-0.090, -0.072, 1],
+      ];
+      for (let i = 0; i < stones.length; i++) {
+        const stx = qx - stones[i][0], sty = qy - stones[i][1];
+        const ds = Math.hypot(stx, sty) - 0.042;
+        const rimA = 1.0 - smoothstep(-aa, aa, ds - 0.009);
+        const fillA = 1.0 - smoothstep(-aa, aa, ds);
+        if (rimA > 0.005) {
+          bCol = mixC(bCol, pal.outline, rimA * 0.85);
+          if (fillA > 0.005) {
+            const hi = 1.0 - smoothstep(0.0, 0.022, Math.hypot(stx + 0.012, sty - 0.014));
+            const sCol = stones[i][2] === 0
+              ? mixC([0.11, 0.12, 0.14], [0.58, 0.60, 0.64], hi * 0.85)
+              : mixC([0.82, 0.81, 0.77], [1.0, 1.0, 0.99], clamp(0.45 + hi * 0.65, 0, 1));
+            bCol = mixC(bCol, sCol, fillA);
+          }
+        }
+      }
+      c = mixC(c, bCol, boardA * invS);
+    }
+    return { col: c, a: stickA };
+  }
+
   const dPod = smin(
     sdTaperedSeg2D(px, py, -0.25, -0.05, -0.01, -0.06, 0.054, 0.138),
     sdTaperedSeg2D(px, py, -0.01, -0.06,  0.16,  0.01, 0.138, 0.148),
@@ -1434,42 +1688,148 @@ function evalSleepPillowBg(f, cx, cy) {
   return { col: c, a: stickA };
 }
 
+function sdWangGaoMeZiText(px, py) {
+  const s = 0.135;
+  const r = 0.095;
+  let d = 1e5;
+
+  // 搞 (left-center)
+  if (Math.abs(px + 0.32) < 0.19) {
+    const gx = (px + 0.32) / s;
+    const gy = py / s;
+    let dg = Math.min(
+      Math.min(
+        sdSeg2D(gx, gy, -0.90, 0.42, -0.34, 0.42),
+        sdSeg2D(gx, gy, -0.60, 0.88, -0.60, -0.82)
+      ),
+      Math.min(
+        sdSeg2D(gx, gy, -0.60, -0.82, -0.80, -0.68),
+        sdSeg2D(gx, gy, -0.92, -0.10, -0.32, 0.16)
+      )
+    );
+    dg = Math.min(dg, Math.min(
+      sdSeg2D(gx, gy, 0.34, 0.92, 0.42, 0.72),
+      sdSeg2D(gx, gy, -0.14, 0.64, 0.92, 0.64)
+    ));
+    dg = Math.min(dg, Math.abs(sdBox2D(gx - 0.39, gy - 0.30, 0.30, 0.14, 0.0)));
+    dg = Math.min(dg, Math.min(
+      Math.min(
+        sdSeg2D(gx, gy, -0.08, -0.06, 0.86, -0.06),
+        sdSeg2D(gx, gy, -0.08, -0.06, -0.08, -0.84)
+      ),
+      Math.min(
+        sdSeg2D(gx, gy, 0.86, -0.06, 0.86, -0.84),
+        sdSeg2D(gx, gy, 0.86, -0.84, 0.68, -0.74)
+      )
+    ));
+    dg = Math.min(dg, Math.abs(sdBox2D(gx - 0.39, gy + 0.45, 0.21, 0.16, 0.0)));
+    d = Math.min(d, (dg - r) * s);
+  }
+
+  // 么 (center)
+  if (Math.abs(px - 0.02) < 0.17) {
+    const gx = (px - 0.02) / s;
+    const gy = py / s;
+    const dm = Math.min(
+      Math.min(
+        sdSeg2D(gx, gy, 0.05, 0.86, -0.52, 0.12),
+        sdSeg2D(gx, gy, 0.26, 0.32, -0.54, -0.66)
+      ),
+      Math.min(
+        sdSeg2D(gx, gy, -0.54, -0.66, 0.58, -0.54),
+        sdSeg2D(gx, gy, 0.34, -0.18, 0.68, -0.78)
+      )
+    );
+    d = Math.min(d, (dm - r) * s);
+  }
+
+  // 子 (right)
+  if (Math.abs(px - 0.34) < 0.17) {
+    const gx = (px - 0.34) / s;
+    const gy = py / s;
+    const dz = Math.min(
+      Math.min(
+        sdSeg2D(gx, gy, -0.56, 0.72, 0.52, 0.72),
+        sdSeg2D(gx, gy, 0.52, 0.72, 0.02, 0.24)
+      ),
+      Math.min(
+        Math.min(
+          sdSeg2D(gx, gy, 0.02, 0.24, 0.02, -0.78),
+          sdSeg2D(gx, gy, 0.02, -0.78, -0.28, -0.62)
+        ),
+        sdSeg2D(gx, gy, -0.78, -0.02, 0.78, -0.02)
+      )
+    );
+    d = Math.min(d, (dz - r) * s);
+  }
+
+  return d;
+}
+
 function evalForegroundFx(f, cx, cy) {
   const aa = f.invPxPerUnit * 1.4;
   const pal = f.paopao.palette;
 
   if (f.pose.fxShock > 0.05) {
-    const px = cx, py = cy - (1.24 + f.pose.bounceY);
-    if (Math.abs(px) < 0.64 && Math.abs(py) < 0.34) {
+    if (f.isWang) {
       const env = f.pose.fxShock;
-      const rx = 0.43, ry = 0.125;
-      const k0 = Math.hypot(px / rx, py / ry);
-      const k1 = Math.hypot(px / (rx * rx), py / (ry * ry));
-      const dRing = Math.abs(k0 * (k0 - 1.0) / Math.max(k1, 1e-4)) - 0.012;
-
-      let dStars = 1e5;
-      const spin = (f.pose.fxPhase || 0) * 5.2;
-      for (let i = 0; i < 3; i++) {
-        const a = spin + i * (TAU / 3.0);
-        const sx = Math.abs(px - rx * Math.cos(a));
-        const sy = Math.abs(py - ry * Math.sin(a));
-        const sz = lerp(0.068, 0.112, 0.5 - 0.5 * Math.sin(a));
-        const ds = Math.min((sx + sy - sz) * 0.707, Math.min(Math.max(sx - sz * 0.28, sy - sz), Math.max(sy - sz * 0.28, sx - sz)));
-        if (ds < dStars) dStars = ds;
+      const wob = 0.022 * Math.sin((f.pose.fxPhase || 0) * 8.5) * env;
+      const sc = lerp(0.86, 1.0, smoothstep(0.0, 0.22, env));
+      const bx = (cx - (0.04 + wob * 0.5)) / sc;
+      const by = (cy - (1.46 + f.pose.bounceY + wob)) / sc;
+      if (Math.abs(bx) < 0.70 && Math.abs(by) < 0.46) {
+        const dBox = sdBox2D(bx, by, 0.56, 0.22, 0.11);
+        const dTail = sdTriangle2D(bx, by, -0.14, -0.18, 0.04, -0.18, -0.09, -0.35);
+        const dBub = smin(dBox, dTail, 0.020) * sc;
+        const outerA = (1.0 - smoothstep(-aa, aa, dBub - 0.032)) * env;
+        if (outerA > 0.01) {
+          const invO = 1.0 / Math.max(outerA, 1e-4);
+          const inkA = (1.0 - smoothstep(-aa, aa, dBub - 0.015)) * env;
+          const fillA = (1.0 - smoothstep(-aa, aa, dBub)) * env;
+          let c = mixC(pal.sticker, pal.outline, inkA * invO);
+          if (fillA > 0.005) {
+            let bCol = mixC([0.965, 0.955, 0.925], [0.996, 0.992, 0.978], smoothstep(-0.20, 0.20, by));
+            const dText = sdWangGaoMeZiText(bx, by) * sc;
+            const textA = 1.0 - smoothstep(-aa * 0.85, aa * 0.85, dText);
+            bCol = mixC(bCol, pal.inkDark, textA);
+            c = mixC(c, bCol, fillA * invO);
+          }
+          return { col: c, a: outerA };
+        }
       }
-      const dAll = Math.min(dRing, dStars);
-      const outerA = (1.0 - smoothstep(-aa, aa, dAll - 0.030)) * env;
-      if (outerA > 0.01) {
-        const invO = 1.0 / Math.max(outerA, 1e-4);
-        const inkA = (1.0 - smoothstep(-aa, aa, dAll - 0.013)) * env;
-        const ringA = (1.0 - smoothstep(-aa, aa, dRing)) * env;
-        const starA = (1.0 - smoothstep(-aa, aa, dStars)) * env;
-        let c = mixC(pal.sticker, pal.outline, inkA * invO);
-        const ringCol = f.isDusk ? pal.accentLit : f.isSi ? pal.eyeTop : f.isLing ? pal.accentLit : [1.0, 0.88, 0.36];
-        const starCol = f.isDusk ? pal.tagGoldLit : f.isSi ? pal.tagYelLit : f.isLing ? pal.tasselLit : [1.0, 0.88, 0.30];
-        c = mixC(c, ringCol, ringA * invO * 0.90);
-        c = mixC(c, starCol, starA * invO);
-        return { col: c, a: outerA };
+    } else {
+      const px = cx, py = cy - (1.24 + f.pose.bounceY);
+      if (Math.abs(px) < 0.64 && Math.abs(py) < 0.34) {
+        const env = f.pose.fxShock;
+        const rx = 0.43, ry = 0.125;
+        const k0 = Math.hypot(px / rx, py / ry);
+        const k1 = Math.hypot(px / (rx * rx), py / (ry * ry));
+        const dRing = Math.abs(k0 * (k0 - 1.0) / Math.max(k1, 1e-4)) - 0.012;
+
+        let dStars = 1e5;
+        const spin = (f.pose.fxPhase || 0) * 5.2;
+        for (let i = 0; i < 3; i++) {
+          const a = spin + i * (TAU / 3.0);
+          const sx = Math.abs(px - rx * Math.cos(a));
+          const sy = Math.abs(py - ry * Math.sin(a));
+          const sz = lerp(0.068, 0.112, 0.5 - 0.5 * Math.sin(a));
+          const ds = Math.min((sx + sy - sz) * 0.707, Math.min(Math.max(sx - sz * 0.28, sy - sz), Math.max(sy - sz * 0.28, sx - sz)));
+          if (ds < dStars) dStars = ds;
+        }
+        const dAll = Math.min(dRing, dStars);
+        const outerA = (1.0 - smoothstep(-aa, aa, dAll - 0.030)) * env;
+        if (outerA > 0.01) {
+          const invO = 1.0 / Math.max(outerA, 1e-4);
+          const inkA = (1.0 - smoothstep(-aa, aa, dAll - 0.013)) * env;
+          const ringA = (1.0 - smoothstep(-aa, aa, dRing)) * env;
+          const starA = (1.0 - smoothstep(-aa, aa, dStars)) * env;
+          let c = mixC(pal.sticker, pal.outline, inkA * invO);
+          const ringCol = f.isDusk ? pal.accentLit : f.isSi ? pal.eyeTop : f.isLing ? pal.accentLit : [1.0, 0.88, 0.36];
+          const starCol = f.isDusk ? pal.tagGoldLit : f.isSi ? pal.tagYelLit : f.isLing ? pal.tasselLit : [1.0, 0.88, 0.30];
+          c = mixC(c, ringCol, ringA * invO * 0.90);
+          c = mixC(c, starCol, starA * invO);
+          return { col: c, a: outerA };
+        }
       }
     }
   }
@@ -1644,7 +2004,7 @@ function evalForegroundFx(f, cx, cy) {
           }
           return { col: c, a: outA };
         }
-      } else if (f.isNian) {
+      } else if (f.isNian || f.isLongNian) {
         const hx = (i === 0 ? 0.66 : -0.62) + 0.08 * Math.sin(ph * TAU);
         const hy = 1.14 + ph * 0.46;
         const hs = lerp(0.078, 0.132, Math.sin(ph * PI));
@@ -1690,6 +2050,38 @@ function evalForegroundFx(f, cx, cy) {
           }
           return { col: c, a: outA };
         }
+      } else if (f.isWang) {
+        // Floating glossy black & white Go stones with golden star accents.
+        const hx = (i === 0 ? 0.80 : -0.72) + 0.06 * Math.sin(ph * TAU);
+        const hy = 1.24 + ph * 0.42;
+        const hs = lerp(0.110, 0.175, Math.sin(ph * PI));
+        const dx = cx - hx, dy = cy - hy;
+        if (Math.abs(dx) > hs * 1.25 + 0.05 || Math.abs(dy) > hs * 1.25 + 0.05) continue;
+        const px = dx / Math.max(hs, 0.01), py = dy / Math.max(hs, 0.01);
+        const dStone = (Math.hypot(px / 0.78, py / 0.68) - 1.0) * 0.68;
+        const spx = Math.abs(px - (i === 0 ? 0.56 : -0.56)), spy = Math.abs(py - 0.52);
+        const sz = 0.28;
+        const dStar = Math.min((spx + spy - sz) * 0.707, Math.min(Math.max(spx - sz * 0.26, spy - sz), Math.max(spy - sz * 0.26, spx - sz)));
+        const dAll = Math.min(dStone, dStar) * hs;
+        const outA = (1.0 - smoothstep(-aa, aa, dAll - 0.028)) * env;
+        if (outA > 0.01) {
+          const invO = 1.0 / Math.max(outA, 1e-4);
+          const inkA = (1.0 - smoothstep(-aa, aa, dAll - 0.013)) * env;
+          let c = mixC(pal.sticker, pal.outline, inkA * invO);
+          const stoneA = (1.0 - smoothstep(-aa, aa, dStone * hs)) * env;
+          if (stoneA > 0.005) {
+            const hi = 1.0 - smoothstep(0.0, 0.48, Math.hypot(px + 0.24, py - 0.24));
+            const sCol = i === 0
+              ? mixC([0.11, 0.12, 0.14], [0.58, 0.60, 0.64], hi * 0.88)
+              : mixC([0.82, 0.80, 0.76], [1.0, 1.0, 0.99], clamp(0.45 + hi * 0.65, 0, 1));
+            c = mixC(c, sCol, stoneA * invO);
+          }
+          const starA = (1.0 - smoothstep(-aa, aa, dStar * hs)) * env;
+          if (starA > 0.005) {
+            c = mixC(c, pal.spikeLit, starA * invO);
+          }
+          return { col: c, a: outA };
+        }
       } else {
         const hx = (i === 0 ? 0.66 : -0.62) + 0.08 * Math.sin(ph * TAU);
         const hy = 1.14 + ph * 0.46;
@@ -1728,7 +2120,7 @@ function evalForegroundFx(f, cx, cy) {
       const outA = (1.0 - smoothstep(-aa, aa, dz - 0.026)) * env;
       if (outA > 0.01) {
         const inA = (1.0 - smoothstep(-aa, aa, dz)) * env;
-        const zCol = f.isDusk ? [0.10, 0.58, 0.66] : f.isNian ? [0.78, 0.23, 0.18] : f.isSi ? [0.38, 0.54, 0.84] : f.isLing ? [0.36, 0.65, 0.92] : [0.23, 0.33, 0.72];
+        const zCol = f.isDusk ? [0.10, 0.58, 0.66] : (f.isNian || f.isLongNian) ? [0.78, 0.23, 0.18] : f.isSi ? [0.38, 0.54, 0.84] : f.isLing ? [0.36, 0.65, 0.92] : f.isWang ? [0.80, 0.58, 0.23] : [0.23, 0.33, 0.72];
         return { col: mixC(pal.sticker, zCol, inA / Math.max(outA, 1e-4)), a: outA };
       }
     }
@@ -1741,7 +2133,7 @@ function evalForegroundFx(f, cx, cy) {
     const outA = (1.0 - smoothstep(-aa, aa, d - 0.025)) * f.pose.fxSpark;
     if (outA > 0.01) {
       const inA = (1.0 - smoothstep(-aa, aa, d)) * f.pose.fxSpark;
-      const spCol = f.isDusk ? pal.accentLit : f.isNian ? [0.99, 0.88, 0.41] : f.isSi ? pal.tagYelLit : f.isLing ? pal.tasselLit : pal.yelLit;
+      const spCol = f.isDusk ? pal.accentLit : (f.isNian || f.isLongNian) ? [0.99, 0.88, 0.41] : f.isSi ? pal.tagYelLit : f.isLing ? pal.tasselLit : f.isWang ? pal.spikeLit : pal.yelLit;
       return { col: mixC(pal.sticker, spCol, inA / Math.max(outA, 1e-4)), a: outA };
     }
   }

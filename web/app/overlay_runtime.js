@@ -1,17 +1,39 @@
+import { hideFullscreen } from './desktop_controls.js';
 import { PaopaoTeam } from '../engine/paopao_team.js';
-import { createFrameGate } from './frame_gate.js';
+import { createFrameGate, createTeamBudget } from './frame_gate.js';
 import { updatePointerPosition } from './pointer_position.js';
 import { PaopaoRig } from '../engine/paopao_rig.js';
+import { PaopaoWebGLRenderer } from '../engine/paopao_rig_gl.js';
 import { PaopaoController } from '../engine/paopao_controller.js';
 import { PaopaoAudioEngine } from '../engine/audio_engine.js';
 import { ClickMark } from '../engine/click_mark.js';
-import { PAOPAO_LIST } from '../engine/paopao_catalog.js';
+import { PAOPAO_LIST, getPaopao } from '../engine/paopao_catalog.js';
 import { createSettingsStore } from './settings_store.js';
 
 const store = createSettingsStore();
 const paopaoCanvas = document.getElementById('paopao');
 const markCanvas = document.getElementById('mark');
 const canvases = [paopaoCanvas];
+const renderers = new Map();
+const lastReady = new WeakMap();
+
+function directRenderer(canvas) {
+  if (!renderers.has(canvas)) {
+    const target = document.createElement('canvas');
+    target.className = 'teammate';
+    const renderer = new PaopaoWebGLRenderer(target);
+    if (renderer.available) canvas.before(target);
+    renderers.set(canvas, renderer.available ? renderer : null);
+  }
+  return renderers.get(canvas);
+}
+
+function hideMembers() {
+  for (const canvas of canvases) canvas.style.opacity = '0';
+  for (const renderer of renderers.values()) {
+    if (renderer) renderer.canvas.style.opacity = '0';
+  }
+}
 const markCtx = markCanvas.getContext('2d');
 
 const isTauri = store.isTauri;
@@ -31,14 +53,32 @@ const audio = new PaopaoAudioEngine('./assets/audio');
 const controller = new PaopaoController(window.innerWidth * 0.5, window.innerHeight * 0.5);
 
 const team = new PaopaoTeam(controller);
-controller.on('state', ({ state, prev }) => {
-  if (store.now.enabled) audio.onStateChange(state, prev);
+team.on('state', ({ state, prev, paopao }) => {
+  if (store.now.enabled) audio.onStateChange(state, prev, paopao);
 });
-controller.on('hit', ({ side }) => {
-  if (store.now.enabled) audio.playPaw(side);
+team.on('hit', ({ side, paopao }) => {
+  if (store.now.enabled) audio.playPaw(side, paopao);
 });
-controller.on('voice', ({ loud }) => {
-  if (store.now.enabled) audio.playVoice(loud);
+team.on('voice', ({ loud, paopao }) => {
+  if (store.now.enabled) audio.playVoice(loud, paopao);
+});
+
+let lastPointer;
+let picking = false;
+let pickTimeout;
+function endPick(sync = true) {
+  if (!picking) return;
+  picking = false;
+  clearTimeout(pickTimeout);
+  store.emit('pick-ended').catch(() => {});
+  if (sync) syncCursor(store.now);
+}
+store.listen('pick-dock', on => {
+  if (!on) return endPick();
+  picking = true;
+  syncCursor(store.now);
+  clearTimeout(pickTimeout);
+  pickTimeout = setTimeout(endPick, 30000);
 });
 
 const input = {
@@ -60,12 +100,13 @@ let lastClickMs = -1e9;
 let curOpacity = 1.0;
 let lastFrameMs = performance.now();
 const shouldRender = createFrameGate();
+const budget = createTeamBudget();
 let gotFirstInput = false;
 let firstFrameDrawn = false;
 let renderFailed = false;
 let suspended = false;
 function isHidden(cfg) {
-  return !cfg.enabled || input.covered || (cfg.hideInFullscreen && input.fullscreen);
+  return !cfg.enabled || input.covered || hideFullscreen(cfg, input);
 }
 
 function resumeIfVisible(cfg) {
@@ -104,9 +145,12 @@ function syncArrow(cfg, enabled) {
 function syncCursor(cfg) {
   if (!isTauri) return;
   const flags = {
-    enabled: !renderFailed && (windowsDesktop ? gotFirstInput : firstFrameDrawn) && cfg.enabled && !input.covered && !(cfg.hideInFullscreen && input.fullscreen),
+    enabled: !renderFailed && (windowsDesktop ? gotFirstInput : firstFrameDrawn) && cfg.enabled && !input.covered && !hideFullscreen(cfg, input),
     keepPointer: cfg.mark === 'own',
     hotkey: cfg.hotkey,
+    hideFromCapture: cfg.hideFromCapture,
+    dock: cfg.behaviorMode === 'stationary' && cfg.stationaryPos?.globalX != null && !picking
+      ? [cfg.stationaryPos.globalX, cfg.stationaryPos.globalY] : null,
   };
   syncArrow(cfg, flags.enabled);
   const key = JSON.stringify(flags);
@@ -119,6 +163,8 @@ function syncCursor(cfg) {
 let lastMarkKey = '';
 
 function syncSettingsToRuntime(cfg) {
+  budget.wake();
+  PaopaoRig.prepareMotion(cfg, team.ids);
   resumeIfVisible(cfg);
   audio.setConfig({ enabled: cfg.sound, volume: cfg.volume, paopao: cfg.paopao });
   restoreDock(cfg);
@@ -127,7 +173,14 @@ function syncSettingsToRuntime(cfg) {
 
 function restoreDock(cfg) {
   if (cfg.behaviorMode !== 'stationary' || !cfg.stationaryPos) return;
-  const { x, y } = cfg.stationaryPos;
+  const pos = cfg.stationaryPos;
+  let { x, y } = pos;
+  if (lastPointer && pos.globalX != null) {
+    const projected = {};
+    updatePointerPosition(projected, { ...lastPointer, x: pos.globalX, y: pos.globalY }, window);
+    x = projected.cursorX;
+    y = projected.cursorY;
+  }
   const b = getBounds();
   controller.setPosition(Math.min(b.maxX, Math.max(b.minX, x)), Math.min(b.maxY, Math.max(b.minY, y)));
 }
@@ -162,8 +215,8 @@ store.listen('dock', (p) => {
 
 
 if (isTauri) {
-  let lastPointer;
   window.addEventListener('resize', () => {
+    budget.wake();
     if (lastPointer) {
       updatePointerPosition(input, lastPointer, window);
       if (store.now.behaviorMode === 'follow') controller.reset(input.cursorX, input.cursorY);
@@ -172,8 +225,16 @@ if (isTauri) {
   });
   Promise.resolve(store.listen('input', (p) => {
     if (!p) return;
-    lastPointer = p;
+    const { cursorX, cursorY } = input;
     updatePointerPosition(input, p, window);
+    if (!lastPointer || cursorX !== input.cursorX || cursorY !== input.cursorY ||
+        p.buttons !== lastPointer.buttons || p.wheel || p.busy !== lastPointer.busy ||
+        p.textCursor !== lastPointer.textCursor || p.covered !== lastPointer.covered ||
+        p.fullscreen !== lastPointer.fullscreen) budget.wake();
+    const geometryChanged = lastPointer && (lastPointer.originX !== p.originX || lastPointer.originY !== p.originY ||
+      lastPointer.width !== p.width || lastPointer.height !== p.height);
+    lastPointer = p;
+    if (geometryChanged) restoreDock(store.now);
     if (!gotFirstInput) {
       gotFirstInput = true;
       requestAnimationFrame(tick);
@@ -182,6 +243,8 @@ if (isTauri) {
     }
     input.textCursor = !!p.textCursor;
     input.fullscreen = !!p.fullscreen;
+    input.fullscreenApp = p.fullscreenApp || '';
+    input.game = !!p.game;
     input.covered = !!p.covered;
     input.busy = !!p.busy;
     syncCursor(store.now);
@@ -195,6 +258,15 @@ if (isTauri) {
     const prevMid = (prevButtons & 2) !== 0;
     const prevRight = (prevButtons & 4) !== 0;
     input.leftDown = leftDown;
+    if (picking && leftDown && !prevLeft) {
+      endPick(false);
+      prevButtons = btns;
+      store.set({ behaviorMode: 'stationary', stationaryPos: {
+        x: input.cursorX, y: input.cursorY, globalX: p.x, globalY: p.y,
+      } });
+      syncCursor(store.now);
+      return;
+    }
     if (suspended) {
       prevButtons = btns;
       return;
@@ -204,13 +276,14 @@ if (isTauri) {
     if (rightDown && !prevRight) { input.rightClicked = true; lastClickMs = performance.now(); }
     prevButtons = btns;
 
-    if (p.wheel) input.scrollDelta = Math.max(-2.0, Math.min(2.0, input.scrollDelta + p.wheel));
+    if (Number.isFinite(p.wheel)) input.scrollDelta += p.wheel;
   })).then(() => {
     store.invoke('overlay_ready').catch(() => {});
   }).catch(() => {});
 
   store.listen('demo', (p) => {
-    if (p?.clip) controller.triggerDemo(p.clip, p.duration || 2.6);
+    budget.wake();
+    if (p?.clip) team.triggerDemo(p.clip, p.duration || 2.6);
   });
 
   store.listen('hotkey', () => {
@@ -219,20 +292,24 @@ if (isTauri) {
 } else {
 
   window.addEventListener('pointermove', (e) => {
+    budget.wake();
     input.cursorX = e.clientX;
     input.cursorY = e.clientY;
   });
   window.addEventListener('pointerdown', (e) => {
+    budget.wake();
     if (e.target.closest('#hud')) return;
     if (e.button === 0) { input.leftDown = true; input.leftClicked = true; lastClickMs = performance.now(); }
     else if (e.button === 1) { e.preventDefault(); input.middleClicked = true; lastClickMs = performance.now(); }
     else if (e.button === 2) { input.rightClicked = true; lastClickMs = performance.now(); }
   });
   window.addEventListener('pointerup', (e) => {
+    budget.wake();
     if (e.button === 0) input.leftDown = false;
   });
   window.addEventListener('contextmenu', (e) => e.preventDefault());
   window.addEventListener('wheel', (e) => {
+    budget.wake();
     const dy = e.deltaMode === 1 ? e.deltaY * 32 : e.deltaMode === 2 ? e.deltaY * 180 : e.deltaY;
     if (Math.abs(dy) >= 2) {
       input.scrollDelta = Math.max(-2.0, Math.min(2.0, input.scrollDelta + dy / 95));
@@ -287,7 +364,7 @@ function tick(nowMs) {
     renderFailed = true;
     syncCursor(store.now);
     markCanvas.style.opacity = '0';
-    for (const canvas of canvases) canvas.style.opacity = '0';
+    hideMembers();
     audio.syncLoop('');
     throw error;
   }
@@ -295,9 +372,10 @@ function tick(nowMs) {
 
 function renderFrame(nowMs) {
   const cfg = store.now;
-  if (!shouldRender(nowMs, cfg.fpsCap)) return;
+  const effectiveCap = budget.cap(cfg.fpsCap);
+  if (!shouldRender(nowMs, effectiveCap)) return;
 
-  const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
+  const dt = Math.min(0.1, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
   lastFrameMs = nowMs;
 
   const hidden = isHidden(cfg);
@@ -310,7 +388,7 @@ function renderFrame(nowMs) {
 
   if (curOpacity < 0.01) {
     suspended = hidden;
-    for (const canvas of canvases) canvas.style.opacity = '0';
+    hideMembers();
     audio.syncLoop('');
 
     input.leftClicked = input.rightClicked = input.middleClicked = false;
@@ -318,8 +396,8 @@ function renderFrame(nowMs) {
     return;
   }
 
-  const cssSize = Math.round(204 * (cfg.sizePct / 100));
-  const members = team.update(dt, input, {
+  const cssSize = 204 * (cfg.sizePct / 100);
+  const teamConfig = {
     teamCount: cfg.teamCount, team: cfg.team,
     paopao: cfg.paopao,
     behaviorMode: cfg.behaviorMode,
@@ -328,34 +406,42 @@ function renderFrame(nowMs) {
     speedMode: cfg.speedMode,
     offActions: cfg.off,
     bounds: getBounds(),
-  });
+  };
+  const steps = Math.ceil(dt / 0.05);
+  let members;
+  for (let step = 0; step < steps; step++) {
+    members = team.update(dt / steps, input, teamConfig);
+    input.leftClicked = input.rightClicked = input.middleClicked = false;
+    input.scrollDelta -= Math.max(-2, Math.min(2, input.scrollDelta));
+  }
+  if (!hidden && Math.abs(targetOp - curOpacity) < 0.01 && nowMs - lastClickMs > 130) {
+    budget.update(nowMs, team.controllers);
+  } else budget.wake();
 
-  input.leftClicked = input.rightClicked = input.middleClicked = false;
-  input.scrollDelta = 0;
-
-  audio.syncLoop(members[0].state);
-  while (canvases.length > members.length) canvases.pop().remove();
+  audio.syncTeamLoops(members);
+  while (canvases.length > members.length) {
+    const canvas = canvases.pop();
+    const renderer = renderers.get(canvas);
+    renderer?.dispose();
+    renderer?.canvas.remove();
+    renderers.delete(canvas);
+    canvas.remove();
+  }
   while (canvases.length < members.length) {
     const canvas = document.createElement('canvas');
     canvas.className = 'teammate';
-    canvases.at(-1).before(canvas);
+    const previous = canvases.at(-1);
+    (renderers.get(previous)?.canvas || previous).before(canvas);
     canvases.push(canvas);
   }
   members.forEach((out, i) => drawMember(canvases[i], out, cfg, cssSize));
 }
 
 function drawMember(paopaoCanvas, out, cfg, cssSize) {
-  const paopaoCtx = paopaoCanvas.getContext('2d');
+  const renderer = directRenderer(paopaoCanvas);
 
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const pxSize = Math.round(cssSize * dpr);
-
-  if (paopaoCanvas.width !== pxSize || paopaoCanvas.height !== pxSize) {
-    paopaoCanvas.width = pxSize;
-    paopaoCanvas.height = pxSize;
-    paopaoCanvas.style.width = `${cssSize}px`;
-    paopaoCanvas.style.height = `${cssSize}px`;
-  }
 
   const rawLeft = out.x - cssSize * 0.5;
   const rawTop = out.y - cssSize * 0.69;
@@ -365,11 +451,12 @@ function drawMember(paopaoCanvas, out, cfg, cssSize) {
   const subY = (rawTop - top) * dpr;
 
   const custom = cfg.customColors?.[out.paopao] || {};
-  paopaoCtx.setTransform(1, 0, 0, 1, 0, 0);
-  paopaoCtx.clearRect(0, 0, pxSize, pxSize);
-  PaopaoRig.draw(paopaoCtx, out.pose, {
-    live: windowsDesktop,
+  const opts = {
+    live: windowsDesktop || !!renderer,
+    forceCPU: true,
     paopao: out.paopao,
+    state: out.state,
+    phase: out.phase,
     width: pxSize,
     height: pxSize,
     dstWidth: pxSize,
@@ -387,10 +474,33 @@ function drawMember(paopaoCanvas, out, cfg, cssSize) {
     customCoat: custom.coat,
     customAccent: custom.accent,
     customEye: custom.eye,
-  });
+  };
 
-  paopaoCanvas.style.opacity = '1';
-  paopaoCanvas.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+  let direct = renderer?.renderToCanvas(out.pose, opts);
+  if (direct) {
+    lastReady.set(renderer, out.paopao);
+    PaopaoRig.releaseMotion(out.paopao);
+  } else if (renderer?.isPending(getPaopao(out.paopao).index)) {
+    opts.startup = true;
+    const previous = lastReady.get(renderer);
+    if (previous && previous !== out.paopao && PaopaoRig.loadingMotion(out.paopao)) {
+      direct = renderer.renderToCanvas(out.pose, { ...opts, paopao: previous });
+    }
+  }
+  if (renderer) renderer.canvas.style.opacity = direct ? '1' : '0';
+  paopaoCanvas.style.opacity = direct ? '0' : '1';
+  if (!direct) {
+    if (paopaoCanvas.width !== pxSize || paopaoCanvas.height !== pxSize) {
+      paopaoCanvas.width = paopaoCanvas.height = pxSize;
+    }
+    const ctx = paopaoCanvas.getContext('2d');
+    ctx.clearRect(0, 0, pxSize, pxSize);
+    PaopaoRig.draw(ctx, out.pose, opts);
+  }
+  const visible = direct || paopaoCanvas;
+  visible.style.zIndex = String(100 + Math.round(out.y));
+  visible.style.width = visible.style.height = `${cssSize}px`;
+  visible.style.transform = `translate3d(${left}px, ${top}px, 0)`;
 }
 
 if (!isTauri) requestAnimationFrame(tick);

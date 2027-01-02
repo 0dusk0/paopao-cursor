@@ -1,4 +1,4 @@
-import { PaopaoController } from './paopao_controller.js';
+import { PaopaoController, spineAxis } from './paopao_controller.js';
 import { clamp, TAU } from './paopao_pose.js';
 
 // Find a free place on the ring around the previous follower. Prefer the
@@ -73,12 +73,40 @@ function passingSide(head, next, input, bounds, gap) {
 
 // Resolve the whole line together. Moving one follower out of a collision
 // can close the gap on its other side, especially during a reversal.
+export function capsuleDelta(dx, dy, a, b) {
+  if (!a && !b) return { dx, dy };
+  let best = Infinity, x = dx, y = dy;
+  function closest(px, py, axis) {
+    const t = clamp((px * axis.x + py * axis.y) / (axis.x ** 2 + axis.y ** 2), -1, 1);
+    const rx = px - t * axis.x, ry = py - t * axis.y;
+    const d = rx * rx + ry * ry;
+    if (d < best) {
+      best = d;
+      x = rx;
+      y = ry;
+    }
+  }
+  if (a && b) {
+    const det = Math.abs(a.x * b.y - b.x * a.y);
+    if (det > 1e-8 && Math.abs(dx * b.y - dy * b.x) <= det &&
+        Math.abs(dx * a.y - dy * a.x) <= det) return { dx: 0, dy: 0 };
+    for (const sign of [-1, 1]) {
+      closest(dx + sign * a.x, dy + sign * a.y, b);
+      closest(dx + sign * b.x, dy + sign * b.y, a);
+    }
+  } else closest(dx, dy, a || b);
+  return { dx: x, dy: y };
+}
+
 function separate(members, controllers, modes, head, bounds, gap, turn) {
   const roaming = modes.includes('roam');
+  const axes = members.map((m, i) => m.paopao === 'longnian'
+    ? spineAxis(controllers[i].facingYaw, gap / 0.72, m.pose.stretchAmt) : null);
   const radii = controllers.map((c, i) => {
     // Shu and Si have a larger projected body in preparePaopaoFrame.
     const large = ['shu', 'si'].includes(members[i].paopao);
-    const radius = gap * 0.5 * (roaming && large ? 0.345 / 0.32 : 1);
+    const radius = axes[i] ? gap / 0.72 * (0.19 + Math.abs(members[i].pose.spineBend) * 0.14)
+      : gap * 0.5 * (roaming && large ? 0.345 / 0.32 : 1);
     return modes[i] === 'follow'
       ? radius + gap * turn * (0.145 + 0.035 * Math.abs(Math.sin(c.facingYaw)))
       : radius;
@@ -95,25 +123,30 @@ function separate(members, controllers, modes, head, bounds, gap, turn) {
     ctrl.velX -= inward * nx;
     ctrl.velY -= inward * ny;
   }
-  for (let pass = 0; pass < (roaming ? 40 : 16); pass++) {
+  const elongated = axes.some(Boolean);
+  for (let pass = 0; pass < (elongated ? 64 : roaming ? 40 : 16); pass++) {
     let clear = true;
     for (let i = members.length - 1; i > 0; i--) {
       let adjacent = follower(i);
       for (let j = i - 1; j >= 0; j--) {
         if (!movable(i) && !movable(j)) continue;
         const dx = members[i].x - members[j].x, dy = members[i].y - members[j].y;
-        const dist = Math.hypot(dx, dy);
+        const centerDist = Math.hypot(dx, dy);
         // Limit how far a sharp bend can pull consecutive followers apart.
         const linked = adjacent && modes[j] === 'follow';
         if (linked) adjacent = false;
         // Reserve the last passes for clearance when constraints conflict.
         const clearance = radii[i] + radii[j];
-        const limit = linked && pass < 12 && dist > gap * 1.65 + 0.1 ? gap * 1.65 : clearance;
+        const pull = linked && pass < 12 && centerDist > gap * 1.65 + 0.1;
+        const limit = pull ? gap * 1.65 : clearance;
+        const delta = !pull && (axes[i] || axes[j]) ? capsuleDelta(dx, dy, axes[i], axes[j]) : null;
+        const dist = delta ? Math.hypot(delta.dx, delta.dy) : centerDist;
         if (limit === clearance && dist >= clearance - 0.1) continue;
         clear = false;
         // Break symmetry after resizing several pets into the same corner.
         const angle = (i * 5 + j) * 2.4;
-        const nx = dist ? dx / dist : Math.cos(angle), ny = dist ? dy / dist : Math.sin(angle);
+        const nx = dist > 1e-8 ? (delta?.dx ?? dx) / dist : Math.cos(angle);
+        const ny = dist > 1e-8 ? (delta?.dy ?? dy) / dist : Math.sin(angle);
         const correction = (limit - dist) / (movable(i) && movable(j) ? 2 : 1);
         if (movable(i)) push(i, nx, ny, correction);
         if (movable(j)) push(j, -nx, -ny, correction);
@@ -121,14 +154,17 @@ function separate(members, controllers, modes, head, bounds, gap, turn) {
     }
     if (clear) break;
   }
-  if (!roaming) return;
+  if (!roaming && !elongated) return;
   // A wall can block both corrections along the contact normal. Search for
   // the nearest clear direction only when the iterative solver is stuck.
   for (let i = 0; i < members.length; i++) {
-    if (modes[i] !== 'roam') continue;
+    if (modes[i] !== 'roam' && !(elongated && follower(i))) continue;
     const p = members[i];
-    const free = (x, y) => members.every((q, j) => i === j ||
-      Math.hypot(x - q.x, y - q.y) >= radii[i] + radii[j] - 0.25);
+    const free = (x, y) => members.every((q, j) => {
+      if (i === j) return true;
+      const { dx, dy } = capsuleDelta(x - q.x, y - q.y, axes[i], axes[j]);
+      return Math.hypot(dx, dy) >= radii[i] + radii[j] - 0.25;
+    });
     if (free(p.x, p.y)) continue;
     search: for (let k = 1; k <= 24; k++) {
       for (let a = 0; a < 24; a++) {
@@ -145,9 +181,17 @@ function separate(members, controllers, modes, head, bounds, gap, turn) {
   }
 }
 
+export function depthOrder(members) {
+  return members.length < 2 ? members : [...members].sort((a, b) => a.y - b.y);
+}
+
 export class PaopaoTeam {
   constructor(leader) {
     this.controllers = [leader];
+    this.listeners = new Map();
+    this.ids = [];
+    this.wave = null;
+    this.bindController(leader, 0);
     this.modes = [];
     this.trail = [];
     this.turn = this.turnHold = 0;
@@ -155,7 +199,31 @@ export class PaopaoTeam {
     this.stillTime = 0;
   }
 
+  on(event, fn) {
+    if (!this.listeners.has(event)) this.listeners.set(event, new Set());
+    const listeners = this.listeners.get(event);
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  }
+
+  bindController(ctrl, slot) {
+    for (const event of ['state', 'voice', 'hit']) {
+      ctrl.on(event, data => {
+        if (this.controllers[slot] !== ctrl) return;
+        const listeners = this.listeners.get(event);
+        if (listeners) for (const fn of listeners) fn({ ...data, slot, paopao: this.ids[slot] });
+      });
+    }
+  }
+
+  triggerDemo(clip, duration = 2.6, staggerSec = 0.08) {
+    this.wave = { clip, duration, stagger: Math.max(0, staggerSec), next: 0, delay: 0 };
+  }
+
   update(dt, input, cfg) {
+    const wave = this.wave;
+    if (wave) wave.delay -= dt;
+    this.ids.length = cfg.teamCount;
     const members = [];
     const gap = (cfg.boxSizePx || 204 * (cfg.sizePct ?? 100) / 100) * 0.72;
     let headIndex = -1;
@@ -166,12 +234,14 @@ export class PaopaoTeam {
     for (let i = 0; i < cfg.teamCount; i++) {
       const pref = cfg.team[i];
       const paopao = i ? pref.paopao : cfg.paopao;
+      this.ids[i] = paopao;
       const mode = i && pref.mode !== 'inherit' ? pref.mode : cfg.behaviorMode;
       let ctrl = this.controllers[i];
       const anchor = members.at(-1);
       if (!ctrl) {
         const pos = slot(anchor, members, input, cfg.bounds, gap);
         ctrl = this.controllers[i] = new PaopaoController(pos.x, pos.y, i);
+        this.bindController(ctrl, i);
       }
       if (mode !== this.modes[i]) {
         this.restAnchor = null;
@@ -197,6 +267,11 @@ export class PaopaoTeam {
         } else teamTarget = slot(slots.at(-1), obstacles, input, cfg.bounds, gap, ctrl, side || points[slots.length - 1]);
         slots.push(teamTarget);
       }
+      if (wave && wave.next === i && wave.delay <= 1e-9) {
+        ctrl.triggerDemo(wave.clip, wave.duration, Math.max(0, dt + wave.delay));
+        wave.next++;
+        wave.delay += wave.stagger;
+      }
       const out = ctrl.update(dt, input, {
         ...cfg, paopao, behaviorMode: mode, action: pref.action, teamTarget,
       });
@@ -218,11 +293,12 @@ export class PaopaoTeam {
         ctrl.posY = out.y += (free.y - out.y) * blend;
       }
       obstacles.push(teamTarget ?? out);
-      members.push({ ...out, paopao });
+      members.push({ ...out, paopao, slot: i });
     }
     if (members.length > 1 && (slots.length > 1 || this.modes.includes('roam'))) {
       separate(members, this.controllers, this.modes, headIndex, cfg.bounds, gap, slots.length > 1 ? this.turn : 0);
     }
+    if (wave && wave.next >= cfg.teamCount && this.wave === wave) this.wave = null;
     this.headIndex = headIndex;
     if (slots.length < 2) {
       this.trail.length = 0;

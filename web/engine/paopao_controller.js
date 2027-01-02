@@ -11,9 +11,18 @@ export const BehaviorMode = Object.freeze({
   Stationary: 'stationary',
 });
 
+export function spineAxis(yaw, boxSize, stretch = 0) {
+  const half = boxSize * 0.225 * lerp(1.12, 0.24, stretch);
+  return { x: half * Math.sin(yaw), y: half * Math.cos(yaw) * Math.sin(20 * PI / 180) };
+}
+
 // The origin is at the feet. Approximate the silhouette along the cursor
 // direction in CSS pixels, leaving a small clear area around the hotspot.
-function followRadius(distance, boxSize, ny) {
+function followRadius(distance, boxSize, nx, ny, axis) {
+  if (axis) {
+    const support = Math.abs(axis.x * nx + axis.y * ny);
+    return Math.max(distance, (0.19 - 0.11 * ny) * boxSize + support + 8);
+  }
   const reach = (48 - 44 * ny + 6 * ny * ny) * boxSize / 204;
   return Math.max(distance, reach + 8);
 }
@@ -46,6 +55,7 @@ export class PaopaoController {
     this._dragHoldTimer = 0;
     this._turnDirLock = 0;
     this._yawVel = 0;
+    this._bend = this._bendVelocity = 0;
     this._walkPhase = 0;
     this._runPhase = 0;
     this._zoomingLatch = false;
@@ -119,6 +129,7 @@ export class PaopaoController {
     this._idleTimer = this._chaseTime = this._closeTimer = this._dragHoldTimer = 0;
     this._turnDirLock = 0;
     this._yawVel = 0;
+    this._bend = this._bendVelocity = 0;
     this._walkPhase = 0;
     this._runPhase = 0;
     this._leanRoll = this._leanVroll = 0;
@@ -188,19 +199,11 @@ export class PaopaoController {
     }
   }
 
-  triggerDemo(clip, duration = 2.6) {
-    if (clip === 'sleep') {
-      this._demoClip = null;
-      this._demoTimer = 0;
-      this._idleTimer = 6.8;
-      this._sleepStage = 'drowsy';
-      this._stageTimer = 0;
-      return;
-    }
+  triggerDemo(clip, duration = 2.6, delay = 0) {
     this._wakeIfSleeping();
     this._demoClip = clip;
-    this._demoTimer = duration;
-    this._demoDur = duration;
+    this._demoDur = clip === 'sleep' ? Math.max(5, duration) : duration;
+    this._demoTimer = this._demoDur + delay;
     this._idleTimer = 0;
     if (clip === 'happyHop' || clip === 'nod' || clip === 'longStretch') {
       this._emit('voice', { loud: false });
@@ -318,6 +321,11 @@ export class PaopaoController {
     this._petEnergy = Math.max(0, this._petEnergy - dt * 1.1);
 
     const allowClickReact = isFollow || nearPet;
+    if (this._demoClip === 'sleep' && allowClickReact &&
+        (input.leftClicked || input.rightClicked || input.middleClicked || input.scrollDelta || cDist > 4 && this._demoTimer < this._demoDur)) {
+      this._demoTimer = 0;
+      this._demoClip = null;
+    }
     if (allowClickReact && actionOn('click') && (input.leftClicked || input.rightClicked)) {
       this._wakeIfSleeping();
       this._clickTimer = this._clickDur = 0.50;
@@ -359,7 +367,9 @@ export class PaopaoController {
     let skidding = false;
     let skidIntensity = 0;
 
-    if (behavior === BehaviorMode.Follow) {
+    if (this._demoClip === 'sleep' && this._demoTimer > 0) {
+      this.velX = this.velY = 0;
+    } else if (behavior === BehaviorMode.Follow) {
       // Team slots already include spacing. Keep gestures tied to the real pointer.
       const target = cfg.teamTarget;
       const toX = (target?.x ?? this._smoothCurX) - this.posX;
@@ -368,7 +378,8 @@ export class PaopaoController {
       const nx = dist > 0.5 ? toX / dist : Math.sin(this.facingYaw);
       const ny = dist > 0.5 ? toY / dist : Math.cos(this.facingYaw);
       const boxSize = cfg.boxSizePx || 204;
-      const desired = target ? 0 : followRadius(followDist, boxSize, ny);
+      const desired = target ? 0 : followRadius(followDist, boxSize, nx, ny,
+        paopao === 'longnian' ? spineAxis(this.facingYaw, boxSize, this.currentPose.stretchAmt) : null);
       const excess = dist - desired;
 
       if (input.leftDown && actionOn('drag')) {
@@ -564,19 +575,25 @@ export class PaopaoController {
     if (this._brakeTimer > 0) this._brakeTimer = Math.max(0, this._brakeTimer - dt);
     if (this._demoTimer > 0) {
       this._demoTimer = Math.max(0, this._demoTimer - dt);
-      if (this._demoTimer === 0) this._demoClip = null;
+      if (this._demoTimer === 0) {
+        if (this._demoClip === 'sleep') {
+          this._sleepStage = 'sleeping';
+          this._idleTimer = 12;
+        }
+        this._demoClip = null;
+      }
     }
 
     let clip = 'idle';
     let targetPose;
     const spd = Math.hypot(this.velX, this.velY);
     const speed01 = clamp(spd / 420, 0, 1);
-    const paopaoPace = paopao === 'si' ? 1.14 : paopao === 'nian' ? 1.06 : 1.0;
+    const paopaoPace = paopao === 'si' ? 1.14 : (paopao === 'nian' || paopao === 'longnian') ? 1.06 : 1.0;
     if (moving) {
       const wStep = dt * walkFreq(speed01) * paopaoPace * (backingUp ? -1 : 1);
       this._walkPhase = (this._walkPhase + wStep) % (TAU * 100);
       if (zooming) {
-        this._runPhase = (this._runPhase + dt * (paopao === 'si' ? 17.4 : paopao === 'nian' ? 16.0 : 15.0)) % (TAU * 100);
+        this._runPhase = (this._runPhase + dt * (paopao === 'si' ? 17.4 : (paopao === 'nian' || paopao === 'longnian') ? 16.0 : 15.0)) % (TAU * 100);
       } else {
         this._runPhase = (this._walkPhase * 2.0) % (TAU * 100);
       }
@@ -588,8 +605,17 @@ export class PaopaoController {
     } else if (this._demoClip && this._demoTimer > 0) {
       clip = this._demoClip;
       const u = 1 - this._demoTimer / this._demoDur;
-      if (clip === 'happyHop') targetPose = evalHappyHop(animT, paopao);
-      else if (clip === 'longStretch') targetPose = evalLongStretch(u, animT, paopao);
+      const elapsed = this._demoDur - this._demoTimer;
+      if (clip === 'happyHop') targetPose = evalHappyHop(elapsed, paopao, elapsed * 7);
+      else if (clip === 'sleep') {
+        if (elapsed < 2.4) {
+          clip = 'drowsy';
+          targetPose = evalDrowsy(elapsed / 2.4, elapsed, paopao);
+        } else if (elapsed < 3.55) {
+          clip = 'lieDown';
+          targetPose = evalLieDown((elapsed - 2.4) / 1.15, elapsed);
+        } else targetPose = evalSleep(elapsed, paopao);
+      } else if (clip === 'longStretch') targetPose = evalLongStretch(u, animT, paopao);
       else if (clip === 'nod') targetPose = evalNod(u, animT, paopao);
       else if (clip === 'shock') targetPose = evalShock(u, animT, paopao);
       else if (clip === 'run') targetPose = evalRun(animT, paopao);
@@ -695,8 +721,17 @@ export class PaopaoController {
 
     const sub = Math.ceil(dt * 120);
     const h = dt / sub;
+    const longBody = paopao === 'longnian';
+    const wave = moving ? 0.055 * Math.sin(this._walkPhase + animT * 2) : 0;
+    const bendTarget = clamp(yawVel * 0.055 + wave, -0.38, 0.38);
+    if (!longBody) this._bend = this._bendVelocity = 0;
     const kCharm = 76.0, dCharm = 7.6;
     for (let s = 0; s < sub; s++) {
+      if (longBody) {
+        this._bendVelocity += ((bendTarget - this._bend) * 110 - 14 * this._bendVelocity) * h;
+        this._bend = clamp(this._bend + this._bendVelocity * h, -0.38, 0.38);
+        if (Math.abs(this._bend) >= 0.38) this._bendVelocity = 0;
+      }
       this._charmVx += ((targetX - this._charmX) * kCharm - this._charmVx * dCharm) * h;
       this._charmX = clamp(this._charmX + this._charmVx * h, -0.90, 0.92);
 
@@ -734,6 +769,7 @@ export class PaopaoController {
     this.currentPose.pitch = clamp(this.currentPose.pitch + this._leanPitch, -0.55, 0.55);
     this.currentPose.lookX = this._lookX;
     this.currentPose.lookY = this._lookY;
+    this.currentPose.spineBend = this._bend;
     this.currentPose.charmSwingX = this._charmX;
     this.currentPose.charmSwingZ = this._charmZ;
     this.currentPose.charmTwist = this._charmTw;
@@ -743,6 +779,8 @@ export class PaopaoController {
       x: this.posX,
       y: this.posY,
       state: this.activeClip,
+      phase: this._demoClip || cfg.action && cfg.action !== 'auto' ? undefined :
+        this.activeClip === 'run' ? this._runPhase : this._walkPhase,
       pose: this.currentPose,
       sleeping: this._sleepStage === 'sleeping',
     };

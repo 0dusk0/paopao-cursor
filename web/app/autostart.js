@@ -15,7 +15,7 @@ export function initAutostart(store, row, toggle, hint) {
       toggle.checked = saved;
       hint.textContent = state === 'moved'
         ? '启动项指向其他位置，开启可更新到当前程序'
-        : '当前用户登录后在托盘运行';
+        : '当前用户登录后在后台运行';
     } catch (err) {
       row.style.display = '';
       toggle.checked = saved;

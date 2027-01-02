@@ -81,14 +81,14 @@ export class PaopaoAudioEngine {
     return this.enabled && this.ctx && this.ctx.state === 'running' && this.buffers.has(key);
   }
 
-  _voice() {
-    return getPaopao(this.paopaoId).voice;
+  _voice(id = this.paopaoId) {
+    return getPaopao(id).voice;
   }
 
   playOneShot(key, { rate = 1, gain = 1, vary = 0.1, gap = 0.05, group = key } = {}) {
     if (!this._ready(key)) return null;
     const now = this.ctx.currentTime;
-    if (now - (this.lastPlayed.get(group) || -10) < gap) return null;
+    if (now - (this.lastPlayed.get(group) ?? -10) < gap) return null;
     this.lastPlayed.set(group, now);
 
     const src = this.ctx.createBufferSource();
@@ -101,23 +101,23 @@ export class PaopaoAudioEngine {
     return src;
   }
 
-  playVoice(loud = false) {
-    const v = this._voice();
+  playVoice(loud = false, id = this.paopaoId) {
+    const v = this._voice(id);
     const list = loud ? v.loud : v.soft;
     const key = list[Math.floor(Math.random() * list.length)];
-    this.playOneShot(key, { rate: v.pitch, gap: loud ? 0.6 : 0.35, group: 'voice' });
+    this.playOneShot(key, { rate: v.pitch, gap: loud ? 0.6 : 0.35, group: 'voice-' + id });
   }
 
-  playPaw(side = 'left') {
-    const v = this._voice();
-    this.playOneShot(side === 'both' ? 'pats' : (v.tap || 'pat'), { rate: v.pitch, vary: 0.16 });
+  playPaw(side = 'left', id = this.paopaoId) {
+    const v = this._voice(id);
+    this.playOneShot(side === 'both' ? 'pats' : (v.tap || 'pat'), { rate: v.pitch, vary: 0.16, group: 'paw-' + id });
   }
 
-  onStateChange(nextState, prevState) {
+  onStateChange(nextState, prevState, id = this.paopaoId) {
     if (!this.enabled) return;
-    if (nextState === 'dragPush') this.playOneShot('rub', { rate: this._voice().pitch });
-    else if (prevState === 'dragPush' && nextState !== 'shock') this.playOneShot('drop', { rate: this._voice().pitch });
-    if (nextState === 'shock') this.playOneShot('fall', { rate: this._voice().pitch, vary: 0.04 });
+    if (nextState === 'dragPush') this.playOneShot('rub', { rate: this._voice(id).pitch });
+    else if (prevState === 'dragPush' && nextState !== 'shock') this.playOneShot('drop', { rate: this._voice(id).pitch });
+    if (nextState === 'shock') this.playOneShot('fall', { rate: this._voice(id).pitch, vary: 0.04 });
     if (nextState === 'sleep') this.sleepStartAt = performance.now();
   }
 
@@ -139,6 +139,8 @@ export class PaopaoAudioEngine {
       src.connect(g).connect(this.master);
       src.start(now, bounds[0]);
       this.loops.set(key, { src, g });
+    } else if (on && existing && existing.src.playbackRate.value !== Math.fround(rate)) {
+      existing.src.playbackRate.value = rate;
     } else if (!on && existing) {
       existing.g.gain.cancelScheduledValues(now);
       existing.g.gain.setTargetAtTime(0, now, Math.max(0.02, fadeOut / 3));
@@ -147,9 +149,22 @@ export class PaopaoAudioEngine {
     }
   }
 
-  syncLoop(state) {
+  syncTeamLoops(members) {
+    if (!this.enabled) return;
+    let best = null, priority = 0;
+    for (const member of members) {
+      const rank = member.state === 'scrollRoll' ? 3 : member.state === 'happyHop' ? 2 : member.state === 'sleep' ? 1 : 0;
+      if (rank > priority) {
+        priority = rank;
+        best = member;
+      }
+    }
+    this.syncLoop(best?.state || '', best?.paopao);
+  }
+
+  syncLoop(state, id = this.paopaoId) {
     if (!this.ctx) return;
-    const v = this._voice();
+    const v = this._voice(id);
     let wanted = null;
     if (state === 'happyHop') wanted = v.happy;
     else if (state === 'scrollRoll') wanted = 'roll';

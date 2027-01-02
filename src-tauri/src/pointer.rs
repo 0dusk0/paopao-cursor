@@ -23,6 +23,10 @@ pub struct PointerPayload {
     pub wheel: f64,
     pub text_cursor: bool,
     pub fullscreen: bool,
+    #[cfg(target_os = "windows")]
+    pub fullscreen_app: String,
+    #[cfg(target_os = "windows")]
+    pub game: bool,
     pub busy: bool,
     pub dpr: f64,
 }
@@ -41,17 +45,33 @@ pub struct BridgeStatus {
 pub struct BridgeShared {
     #[cfg(target_os = "linux")]
     pub dbus_connected: AtomicBool,
+    #[cfg(target_os = "linux")]
+    pub native_wheel: AtomicBool,
     pub native_connected: AtomicBool,
+    pub last_fullscreen: Mutex<String>,
+    pub shortcut: Mutex<crate::shortcut::Shortcut>,
+    #[cfg(target_os = "macos")]
+    pub missing_input: AtomicBool,
     pub last_payload: Mutex<Option<PointerPayload>>,
     #[cfg(target_os = "linux")]
     pub kde: Mutex<KdeButtons>,
     #[cfg(target_os = "linux")]
     pub hypr_error: Mutex<String>,
     #[cfg(target_os = "linux")]
+    pub dock: Mutex<Option<[f64; 2]>>,
+    #[cfg(target_os = "linux")]
     pub flags: tokio::sync::watch::Sender<crate::gnome::Desired>,
 }
 
 fn store_and_emit(app: &AppHandle, shared: &BridgeShared, payload: PointerPayload) {
+    #[cfg(target_os = "windows")]
+    if payload.fullscreen && !payload.fullscreen_app.is_empty() {
+        let mut last = shared.last_fullscreen.lock().unwrap();
+        if *last != payload.fullscreen_app {
+            last.clone_from(&payload.fullscreen_app);
+            let _ = app.emit_to("dashboard", "fullscreen-app", last.clone());
+        }
+    }
     if let Ok(mut g) = shared.last_payload.lock() {
         let mut snapshot = payload.clone();
         snapshot.wheel = 0.0;
@@ -128,6 +148,7 @@ impl DbusBridge {
     #[zbus(name = "Gone")]
     fn gone(&self) {
         self.shared.dbus_connected.store(false, Ordering::SeqCst);
+        self.shared.native_wheel.store(false, Ordering::Release);
         self.set_gnome_visible(false);
         self.shared
             .flags
@@ -138,6 +159,14 @@ impl DbusBridge {
     #[zbus(name = "Key")]
     fn key(&self) {
         let _ = self.app.emit("hotkey", ());
+    }
+
+    #[zbus(name = "Wheel")]
+    fn wheel(&self, delta: f64) {
+        if delta.is_finite() && delta != 0.0 {
+            self.shared.native_wheel.store(true, Ordering::Release);
+            supplement(&self.app, &self.shared, None, delta);
+        }
     }
 
     #[zbus(name = "Buttons")]
@@ -252,18 +281,27 @@ async fn start_kwin(conn: &zbus::Connection, path: &str) -> zbus::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
+fn kwin_script(key: &str) -> std::io::Result<tempfile::NamedTempFile> {
+    use std::io::Write;
+    let mut script = tempfile::Builder::new().suffix(".js").tempfile()?;
+    if current().native {
+        writeln!(script, "const overlayPid = {};", std::process::id())?;
+    }
+    writeln!(script, "const toggleKey = {};", serde_json::to_string(key)?)?;
+    script.write_all(include_bytes!("../../linux-bridge/kwin/paopao-cursor.js"))?;
+    Ok(script)
+}
+
+#[cfg(target_os = "linux")]
 async fn run_desktop_bridge(
     conn: zbus::Connection,
     shared: Arc<BridgeShared>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Keep the private script alive while KWin may still be loading it.
     if current().desktop == Desktop::Plasma {
-        use std::io::Write;
-        let mut script = tempfile::Builder::new().suffix(".js").tempfile()?;
-        if current().native {
-            writeln!(script, "const overlayPid = {};", std::process::id())?;
-        }
-        script.write_all(include_bytes!("../../linux-bridge/kwin/paopao-cursor.js"))?;
+        let mut changes = shared.flags.subscribe();
+        let mut key = changes.borrow_and_update().hotkey.clone();
+        let mut script = kwin_script(&key)?;
         let path = script.path().to_str().ok_or("Invalid KWin script path")?;
         // At login the session bus can become available before KWin scripting.
         'retry: for delay in [0, 300, 900, 1800, 3000] {
@@ -285,6 +323,22 @@ async fn run_desktop_bridge(
                 }
                 Ok(Err(err)) => eprintln!("[paopao] KWin: {err}"),
                 Err(_) => eprintln!("[paopao] KWin startup timed out"),
+            }
+        }
+        while changes.changed().await.is_ok() {
+            let next = changes.borrow_and_update().hotkey.clone();
+            if next == key || (key.is_empty() && next == "Alt+Shift+D") {
+                key = next;
+                continue;
+            }
+            let updated = kwin_script(&next)?;
+            let path = updated.path().to_str().ok_or("Invalid KWin script path")?;
+            match start_kwin(&conn, path).await {
+                Ok(()) => {
+                    key = next;
+                    drop(std::mem::replace(&mut script, updated));
+                }
+                Err(err) => eprintln!("[paopao] KWin shortcut: {err}"),
             }
         }
     }
@@ -348,7 +402,7 @@ fn spawn_sampler(
 
 #[cfg(target_os = "macos")]
 #[path = "macos_pointer.rs"]
-mod macos_pointer;
+pub(crate) mod macos_pointer;
 
 pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
     #[cfg(target_os = "linux")]
@@ -404,8 +458,8 @@ pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
             };
             let screen = &conn.setup().roots[screen_num];
             let root = screen.root;
-            let sw = screen.width_in_pixels as f64;
-            let sh = screen.height_in_pixels as f64;
+            let mut sw = screen.width_in_pixels as f64;
+            let mut sh = screen.height_in_pixels as f64;
 
             let xi_ok = conn
                 .xinput_xi_query_version(2, 0)
@@ -427,16 +481,27 @@ pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
             }
 
             let mut desktop = crate::x11_state::Desktop::new(&conn, root);
-            let toggle = if session.wayland && session.desktop == Desktop::Plasma {
-                None // KWin registers the global shortcut.
-            } else {
-                crate::x11_state::bind_toggle(&conn, root)
-            };
+            let mut toggle = None;
+            let mut bound = None;
             let mut last_toggle = None;
             let mut next_check = std::time::Instant::now();
             let mut fullscreen = false;
             let mut last_sig = None;
             loop {
+                if !session.wayland {
+                    let key = *shared_x11.shortcut.lock().unwrap();
+                    if bound != Some(key) {
+                        if let Some(code) = toggle {
+                            let _ = conn.ungrab_key(code, root, x11rb::protocol::xproto::ModMask::ANY);
+                        }
+                        toggle = crate::x11_state::bind_toggle(&conn, root, key);
+                        if toggle.is_none() {
+                            let _ = app_x11.emit("shortcut-error", ());
+                        }
+                        bound = Some(key);
+                        last_toggle = None;
+                    }
+                }
                 let mut wheel = 0.0f64;
                 while let Ok(Some(ev)) = conn.poll_for_event() {
                     if let Event::KeyPress(key) = &ev {
@@ -460,6 +525,13 @@ pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
                 }
                 let connected = shared_x11.dbus_connected.load(Ordering::Acquire);
                 if !connected && std::time::Instant::now() >= next_check {
+                    if let Some(geo) = conn.get_geometry(root).ok().and_then(|q| q.reply().ok()) {
+                        let size = (geo.width as f64, geo.height as f64);
+                        if (sw, sh) != size {
+                            (sw, sh) = size;
+                            last_sig = None;
+                        }
+                    }
                     fullscreen = desktop.fullscreen(&conn).unwrap_or(false);
                     next_check = std::time::Instant::now() + std::time::Duration::from_millis(150);
                 }
@@ -471,6 +543,9 @@ pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
                 let use_buttons = connected && shared_x11.kde.lock().unwrap().active;
                 if connected {
                     last_sig = None;
+                }
+                if connected && shared_x11.native_wheel.load(Ordering::Acquire) {
+                    wheel = 0.0;
                 }
                 if connected && !use_buttons && wheel != 0.0 {
                     supplement(&app_x11, &shared_x11, None, wheel);
@@ -547,6 +622,18 @@ pub fn start_pointer_bridges(app: AppHandle, shared: Arc<BridgeShared>) {
 }
 
 pub fn forward_gnome_flags(shared: &Arc<BridgeShared>, hide_cursor: bool, hotkey: String) {
+    let (hotkey, next) = match crate::shortcut::Shortcut::parse(&hotkey) {
+        Some(next) => (hotkey, next),
+        None => ("Alt+Shift+D".to_owned(), crate::shortcut::Shortcut::default()),
+    };
+    {
+        let mut key = shared.shortcut.lock().unwrap();
+        if *key != next {
+            *key = next;
+            #[cfg(target_os = "windows")]
+            win32_pointer::reload_shortcut();
+        }
+    }
     #[cfg(target_os = "linux")]
     {
         shared.flags.send_modify(|state| {
@@ -647,7 +734,9 @@ pub fn get_status(shared: &BridgeShared) -> BridgeStatus {
             connected: shared.native_connected.load(Ordering::Relaxed),
             can_install_gnome_ext: false,
             extension_installed: false,
-            message: String::new(),
+            message: if shared.missing_input.load(Ordering::Acquire) {
+                "滚轮监听未授权。请在系统设置 → 隐私与安全性 → 输入监控中允许龙泡泡指针，然后重启应用。".into()
+            } else { String::new() },
         }
     }
 }

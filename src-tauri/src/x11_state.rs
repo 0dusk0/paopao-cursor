@@ -96,17 +96,12 @@ impl Desktop {
     }
 }
 
-pub fn bind_toggle(conn: &impl Connection, root: Window) -> Option<u8> {
+pub fn bind_toggle(
+    conn: &impl Connection,
+    root: Window,
+    shortcut: crate::shortcut::Shortcut,
+) -> Option<u8> {
     use x11rb::protocol::xproto::{GrabMode, ModMask};
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP")
-        .unwrap_or_default()
-        .to_lowercase();
-    if desktop.contains("kde")
-        || desktop.contains("gnome")
-        || std::env::var_os("WAYLAND_DISPLAY").is_some()
-    {
-        return None;
-    }
     let first = conn.setup().min_keycode;
     let map = conn
         .get_keyboard_mapping(first, conn.setup().max_keycode - first + 1)
@@ -117,15 +112,26 @@ pub fn bind_toggle(conn: &impl Connection, root: Window) -> Option<u8> {
         + map
             .keysyms
             .chunks(map.keysyms_per_keycode as usize)
-            .position(|row| row.first() == Some(&(b'd' as u32)))? as u8;
-    let mods = ModMask::M1 | ModMask::SHIFT;
+            .position(|row| row.first() == Some(&(shortcut.key.to_ascii_lowercase() as u32)))?
+            as u8;
+    let mut mods = ModMask::default();
+    for (bit, mask) in [
+        (1, ModMask::M1),
+        (2, ModMask::CONTROL),
+        (4, ModMask::SHIFT),
+        (8, ModMask::M4),
+    ] {
+        if shortcut.mods & bit != 0 {
+            mods |= mask;
+        }
+    }
     for locks in [
         ModMask::default(),
         ModMask::LOCK,
         ModMask::M2,
         ModMask::M2 | ModMask::LOCK,
     ] {
-        let _ = conn
+        let result = conn
             .grab_key(
                 false,
                 root,
@@ -136,6 +142,9 @@ pub fn bind_toggle(conn: &impl Connection, root: Window) -> Option<u8> {
             )
             .ok()?
             .check();
+        if result.is_err() && locks == ModMask::default() {
+            return None;
+        }
     }
     Some(key)
 }

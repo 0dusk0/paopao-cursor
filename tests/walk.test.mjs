@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { PAOPAO_LIST } from '../web/engine/paopao_catalog.js';
 import { CLIPS, evalWalkPhase } from '../web/engine/paopao_clips.js';
 import { preparePaopaoFrame } from '../web/engine/paopao_frame.js';
 import { restPose, TAU } from '../web/engine/paopao_pose.js';
@@ -12,7 +13,7 @@ function sole(frame, i) {
   return center - Math.hypot(...r.map((x, j) => up[j] * x));
 }
 
-for (const paopao of ['dusk', 'shu', 'nian', 'si']) {
+for (const paopao of PAOPAO_LIST) {
   test(paopao + ' swings diagonal pairs forward and keeps supporting soles grounded', () => {
     const opts = { paopao, cameraElevDeg: 0 };
     const rest = preparePaopaoFrame(restPose(), opts);
@@ -43,7 +44,7 @@ for (const paopao of ['dusk', 'shu', 'nian', 'si']) {
 }
 
 test('braking and settling keep all four soles at their resting heights', () => {
-  for (const paopao of ['dusk', 'shu', 'nian', 'si']) {
+  for (const paopao of PAOPAO_LIST) {
     const opts = { paopao, cameraElevDeg: 0 };
     const rest = preparePaopaoFrame(restPose(), opts);
     for (const clip of [CLIPS.skidBrake, CLIPS.brakeSettle]) {
@@ -58,7 +59,7 @@ test('braking and settling keep all four soles at their resting heights', () => 
 });
 
 test('run and hop previews close the pose loop with a smooth landing', () => {
-  for (const paopao of ['dusk', 'shu', 'nian', 'si']) {
+  for (const paopao of PAOPAO_LIST) {
     for (const clip of [CLIPS.run, CLIPS.happyHop]) {
       const start = clip.pose(0, paopao), end = clip.pose(1, paopao);
       for (const key of Object.keys(start)) {

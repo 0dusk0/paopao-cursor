@@ -23,6 +23,7 @@
     }
 
     *, *::before, *::after { box-sizing: border-box; min-width: 0; }
+    [hidden] { display:none !important; }
     html, body { height: 100%; }
     body {
       margin: 0;
@@ -416,6 +417,13 @@
     }
     .dir-grid button.active { background: var(--accent); color: #fff; }
 
+    #drawer-sheet .drawer-head { gap: 12px; }
+    #drawer-sheet .drawer-head h3 { flex: none; white-space: nowrap; }
+    .sheet-controls { display: flex; flex: 1; gap: 8px; align-items: center; }
+    #sheet-paopao-seg { display: flex; flex: 1; }
+    #sheet-paopao-seg button { flex: 1 0 auto; padding: 0 4px; white-space: nowrap; }
+    .sheet-controls > button { flex: none; white-space: nowrap; }
+
     #sheet-canvas {
       width: 100%;
       height: auto;
@@ -448,7 +456,7 @@
 <body>
   <header>
     <div class="brand">
-      <div class="brand-icon"><canvas id="brand-canvas" width="76" height="76" style="width:38px;height:38px"></canvas></div>
+      <div class="brand-icon"><canvas id="brand-canvas" width="104" height="104" style="width:38px;height:38px"></canvas></div>
       <h1 class="brand-title">龙泡泡指针 <span class="brand-sub">Paopao Cursor</span></h1>
     </div>
     <button type="button" class="pill-btn" id="btn-sheet">12 宫格预览</button>
@@ -485,6 +493,7 @@
           <button type="button" data-mode="stationary">原地停驻</button>
         </div>
         <div id="dock-row" style="display:none;gap:6px;flex-wrap:wrap">
+          <button type="button" class="chip" id="pick-dock" title="下一次左键会同时点击下方窗口，Esc 取消">桌面选点</button>
           <button type="button" class="chip" data-dock="tl">停靠左上</button>
           <button type="button" class="chip" data-dock="tr">停靠右上</button>
           <button type="button" class="chip" data-dock="bl">停靠左下</button>
@@ -609,8 +618,16 @@
             </div>
           </div>
           <label class="box-row">
-            <div class="row-col"><b>全屏自动隐藏</b></div>
-            <input type="checkbox" class="switch" id="opt-fullscreen">
+            <b>全屏隐藏</b>
+            <select id="fullscreen-mode" class="chip"><option value="all">全部全屏</option><option value="games">仅限游戏</option><option value="off">从不隐藏</option></select>
+          </label>
+          <div class="box-row" hidden>
+            <small id="last-app" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></small>
+            <button class="chip" type="button" id="allow-fullscreen" title="放行上次全屏程序" disabled>放行上次</button>
+          </div>
+          <label class="box-row" hidden>
+            <b>截图隐身</b>
+            <input type="checkbox" class="switch" id="opt-capture">
           </label>
         </div>
       </div>
@@ -659,7 +676,10 @@
           </label>
           <div class="box-row">
             <div class="row-col"><b>暂停快捷键</b></div>
-            <span class="badge" id="lbl-hotkey">Alt+Shift+D</span>
+            <button class="chip" type="button" id="lbl-hotkey" title="修饰键加字母或数字，Esc 取消">Alt+Shift+D</button>
+          </div>
+          <div class="box-row" hidden>
+            <button class="chip" type="button" id="quit-app">退出程序</button>
           </div>
         </div>
       </div>
@@ -705,14 +725,8 @@
   <aside class="drawer wide" id="drawer-sheet">
     <div class="drawer-head">
       <h3>12 宫格预览</h3>
-      <div style="display:flex;gap:8px;align-items:center">
-        <div class="seg" style="width:392px" id="sheet-paopao-seg">
-          <button type="button" data-spaopao="dusk">夕泡泡</button>
-          <button type="button" data-spaopao="shu">黍泡泡</button>
-          <button type="button" data-spaopao="nian">年泡泡</button>
-          <button type="button" data-spaopao="si">祀泡泡</button>
-          <button type="button" data-spaopao="ling">令泡泡</button>
-        </div>
+      <div class="sheet-controls">
+        <div class="seg" id="sheet-paopao-seg" aria-label="预览角色"></div>
         <button type="button" class="action-link" id="btn-dl-sheet">下载 PNG</button>
         <button type="button" class="icon-btn close-drawer" aria-label="关闭">✕</button>
       </div>
