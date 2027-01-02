@@ -165,12 +165,13 @@ jobs:
           sha256sum --ignore-missing -c SHA256SUMS.txt
           gh release upload v2.0.0 "${files[@]}" SHA256SUMS.txt --clobber
           gh release view v2.0.0 --json body --jq .body > notes.md
+          sed -i "s/截图期间自动隐藏悬浮窗，结束后恢复。/关闭截图隐身可截入桌宠，开启后桌宠不出现在截图中。/" notes.md
           if ! grep -Fq '### Windows 截图与悬浮窗修复' notes.md; then
             cat >> notes.md <<'EOF'
 
           ### Windows 截图与悬浮窗修复
 
-          - 修复 Win + Shift + S 窗口截图误选整屏的问题。截图期间自动隐藏悬浮窗，结束后恢复。
+          - 修复 Win + Shift + S 窗口截图误选整屏的问题。关闭截图隐身可截入桌宠，开启后桌宠不出现在截图中。
           - 修复截图隐身开关失效的问题，改进窗口穿透和全屏识别。
           - 已安装 v2.0.0 的用户请先从托盘退出旧版，再下载更新后的 Windows 版本。
           EOF

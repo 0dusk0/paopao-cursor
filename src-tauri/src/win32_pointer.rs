@@ -1,6 +1,6 @@
 use super::*;
 use std::ptr::null_mut;
-use std::sync::{atomic::{AtomicI32, AtomicPtr}, OnceLock};
+use std::sync::{atomic::AtomicI32, OnceLock};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 use tauri::Manager;
@@ -97,30 +97,6 @@ unsafe extern "system" fn raw_window(hwnd: HWND, msg: u32, w: usize, l: isize) -
     DefWindowProcW(hwnd, msg, w, l)
 }
 
-static OVERLAY: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(null_mut());
-static SNIP_REQUESTED: AtomicBool = AtomicBool::new(false);
-
-// Windows snapshots the window list before the clipping surface appears.
-// Only signal Win+Shift+S, never consume the shortcut or retain keystrokes.
-unsafe extern "system" fn on_snip_shortcut(code: i32, msg: usize, data: isize) -> isize {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_LWIN, VK_RWIN, VK_SHIFT, VK_S};
-    if code == HC_ACTION as i32 && msg == WM_KEYDOWN as usize
-        && (*(data as *const KBDLLHOOKSTRUCT)).vkCode == VK_S as u32
-        && GetAsyncKeyState(VK_SHIFT as i32) < 0
-        && (GetAsyncKeyState(VK_LWIN as i32) < 0 || GetAsyncKeyState(VK_RWIN as i32) < 0)
-    {
-        SNIP_REQUESTED.store(true, Ordering::Release);
-        let hwnd = OVERLAY.load(Ordering::Acquire);
-        if !hwnd.is_null() {
-            ShowWindowAsync(hwnd, SW_HIDE);
-        }
-        if let Some(sampler) = SAMPLER.get() {
-            sampler.unpark();
-        }
-    }
-    CallNextHookEx(null_mut(), code, msg, data)
-}
-
 fn listen(app: AppHandle, shared: Arc<BridgeShared>) {
     unsafe {
         let name = windows_sys::w!("PaopaoRawInput");
@@ -169,10 +145,6 @@ fn listen(app: AppHandle, shared: Arc<BridgeShared>) {
             }
         };
         register();
-        let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_snip_shortcut), class.hInstance, 0);
-        if hook.is_null() {
-            eprintln!("Screenshot shortcut: {}", std::io::Error::last_os_error());
-        }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if msg.message == WM_HOTKEY && msg.wParam == 1 {
@@ -181,9 +153,6 @@ fn listen(app: AppHandle, shared: Arc<BridgeShared>) {
                 register();
             }
             DispatchMessageW(&msg);
-        }
-        if !hook.is_null() {
-            UnhookWindowsHookEx(hook);
         }
         UnregisterHotKey(null_mut(), 1);
         LISTENER.store(0, Ordering::Release);
@@ -248,9 +217,11 @@ fn foreground(pid: u32, monitor: &RECT) -> (String, bool) {
 // Windows 10 can reject affinity changes on layered WebView windows.
 // Hide the desktop-sized HWND before temporarily removing click-through.
 pub(crate) fn sync_overlay(hwnd: HWND, enabled: bool, exclude: bool) -> bool {
-    OVERLAY.store(hwnd, Ordering::Release);
     let wanted = if exclude { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
     unsafe {
+        // Window snip skips disabled HWNDs, but still captures their pixels
+        // unless display affinity excludes them. Input arrives via Raw Input.
+        windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(hwnd, 0);
         let matches = || {
             let mut current = 0;
             GetWindowDisplayAffinity(hwnd, &mut current) != 0 && current == wanted
@@ -292,10 +263,6 @@ struct SnipProbe {
 
 thread_local! {
     static SNIP: std::cell::RefCell<SnipProbe> = Default::default();
-}
-
-fn snip_surface_active() -> bool {
-    SNIP.with(|probe| probe.borrow().active)
 }
 
 impl SnipProbe {
@@ -432,27 +399,12 @@ pub fn spawn(app: AppHandle, shared: Arc<BridgeShared>) {
         let mut last: Option<PointerPayload> = None;
         let mut last_change = Instant::now();
         let mut next_check = Instant::now();
-        let mut pending_snip = None;
         loop {
             if Instant::now() >= next_check {
                 check_overlay_bounds(&app);
                 next_check = Instant::now() + Duration::from_millis(500);
             }
             if let Some(mut p) = sample_once() {
-                // Bridge the gap between the shortcut and the first hit on
-                // the clipping UI. Recover even if Windows cancels launch.
-                if SNIP_REQUESTED.swap(false, Ordering::AcqRel) {
-                    pending_snip = Some(Instant::now());
-                }
-                if let Some(start) = pending_snip {
-                    if is_snipping(&p.fullscreen_app) || snip_surface_active()
-                        || start.elapsed() >= Duration::from_secs(2)
-                    {
-                        pending_snip = None;
-                    } else {
-                        p.covered = true;
-                    }
-                }
                 let mut edges = std::mem::take(&mut *EDGES.lock().unwrap());
                 if !edges.is_empty() {
                     let mut mask = last.as_ref().map_or(0, |prev| prev.buttons);
@@ -547,6 +499,7 @@ fn layered_window_keeps_click_through_after_capture_toggle() {
         for exclude in [true, false, true] {
             assert!(sync_overlay(hwnd, false, exclude));
             assert_eq!(GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & style, style);
+            assert_ne!(GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_DISABLED, 0);
             assert_eq!(IsWindowVisible(hwnd), 0);
         }
         DestroyWindow(hwnd);
