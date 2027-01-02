@@ -102,15 +102,10 @@ fn sync_runtime_flags(
     pointer::forward_gnome_flags(&state.bridge, hide_os_cursor, hotkey);
     #[cfg(target_os = "windows")]
     if let Some(win) = _app.get_webview_window("overlay") {
-        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        use tauri::Emitter;
         if let Ok(hwnd) = win.hwnd() {
-            unsafe {
-                let affinity = if hide_from_capture { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
-                if SetWindowDisplayAffinity(hwnd.0, affinity) == 0 {
-                    eprintln!("Capture affinity: {}", std::io::Error::last_os_error());
-                }
-                ShowWindow(hwnd.0, if enabled { SW_SHOWNOACTIVATE } else { SW_HIDE });
-            }
+            let ready = pointer::win32_pointer::sync_overlay(hwnd.0, enabled, hide_from_capture);
+            let _ = win.emit_to("dashboard", "capture-status", ready);
         }
     }
 }
@@ -409,7 +404,9 @@ fn setup_overlay_native(overlay: &tauri::WebviewWindow) {
         unsafe {
             // The first runtime snapshot decides whether the overlay should be shown.
             let styles = GetWindowLongW(hwnd, GWL_EXSTYLE);
-            SetWindowLongW(hwnd, GWL_EXSTYLE, styles | WS_EX_TOOLWINDOW as i32);
+            let styles = (styles as u32 & !WS_EX_APPWINDOW)
+                | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT;
+            SetWindowLongW(hwnd, GWL_EXSTYLE, styles as i32);
             SetWindowPos(
                 hwnd, std::ptr::null_mut(), 0, 0, 0, 0,
                 SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,

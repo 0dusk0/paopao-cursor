@@ -31,6 +31,9 @@ export function initDesktopControls(store, $) {
     $('#last-app').textContent = lastApp || '暂无记录';
   }
   if (win) {
+    store.listen('capture-status', ready => {
+      $('#capture-status').hidden = ready;
+    });
     store.listen('fullscreen-app', name => { lastApp = name; refresh(); });
     store.invoke('last_fullscreen_app').then(name => { lastApp ||= name; refresh(); }).catch(() => {});
   }

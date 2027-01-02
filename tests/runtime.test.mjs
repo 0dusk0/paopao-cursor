@@ -588,6 +588,10 @@ test('desktop controls cancel recording and picking, and display registration fa
   $('#opt-capture').checked = true;
   $('#opt-capture').onchange();
   assert.equal(store.now.hideFromCapture, true);
+  events['capture-status'](false);
+  assert.equal($('#capture-status').hidden, false);
+  events['capture-status'](true);
+  assert.equal($('#capture-status').hidden, true);
 });
 
 test('GNOME and KWin bridges report active normal window ledge and omit maximized or fullscreen windows', () => {

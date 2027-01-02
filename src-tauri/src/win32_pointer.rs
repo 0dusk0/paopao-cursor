@@ -1,6 +1,6 @@
 use super::*;
 use std::ptr::null_mut;
-use std::sync::{atomic::AtomicI32, OnceLock};
+use std::sync::{atomic::{AtomicI32, AtomicPtr}, OnceLock};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 use tauri::Manager;
@@ -97,6 +97,30 @@ unsafe extern "system" fn raw_window(hwnd: HWND, msg: u32, w: usize, l: isize) -
     DefWindowProcW(hwnd, msg, w, l)
 }
 
+static OVERLAY: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(null_mut());
+static SNIP_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+// Windows snapshots the window list before the clipping surface appears.
+// Only signal Win+Shift+S, never consume the shortcut or retain keystrokes.
+unsafe extern "system" fn on_snip_shortcut(code: i32, msg: usize, data: isize) -> isize {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_LWIN, VK_RWIN, VK_SHIFT, VK_S};
+    if code == HC_ACTION as i32 && msg == WM_KEYDOWN as usize
+        && (*(data as *const KBDLLHOOKSTRUCT)).vkCode == VK_S as u32
+        && GetAsyncKeyState(VK_SHIFT as i32) < 0
+        && (GetAsyncKeyState(VK_LWIN as i32) < 0 || GetAsyncKeyState(VK_RWIN as i32) < 0)
+    {
+        SNIP_REQUESTED.store(true, Ordering::Release);
+        let hwnd = OVERLAY.load(Ordering::Acquire);
+        if !hwnd.is_null() {
+            ShowWindowAsync(hwnd, SW_HIDE);
+        }
+        if let Some(sampler) = SAMPLER.get() {
+            sampler.unpark();
+        }
+    }
+    CallNextHookEx(null_mut(), code, msg, data)
+}
+
 fn listen(app: AppHandle, shared: Arc<BridgeShared>) {
     unsafe {
         let name = windows_sys::w!("PaopaoRawInput");
@@ -145,6 +169,10 @@ fn listen(app: AppHandle, shared: Arc<BridgeShared>) {
             }
         };
         register();
+        let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_snip_shortcut), class.hInstance, 0);
+        if hook.is_null() {
+            eprintln!("Screenshot shortcut: {}", std::io::Error::last_os_error());
+        }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if msg.message == WM_HOTKEY && msg.wParam == 1 {
@@ -153,6 +181,9 @@ fn listen(app: AppHandle, shared: Arc<BridgeShared>) {
                 register();
             }
             DispatchMessageW(&msg);
+        }
+        if !hook.is_null() {
+            UnhookWindowsHookEx(hook);
         }
         UnregisterHotKey(null_mut(), 1);
         LISTENER.store(0, Ordering::Release);
@@ -214,6 +245,80 @@ fn foreground(pid: u32, monitor: &RECT) -> (String, bool) {
     })
 }
 
+// Windows 10 can reject affinity changes on layered WebView windows.
+// Hide the desktop-sized HWND before temporarily removing click-through.
+pub(crate) fn sync_overlay(hwnd: HWND, enabled: bool, exclude: bool) -> bool {
+    OVERLAY.store(hwnd, Ordering::Release);
+    let wanted = if exclude { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+    unsafe {
+        let matches = || {
+            let mut current = 0;
+            GetWindowDisplayAffinity(hwnd, &mut current) != 0 && current == wanted
+        };
+        if !matches() && SetWindowDisplayAffinity(hwnd, wanted) == 0 {
+            let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            ShowWindow(hwnd, SW_HIDE);
+            SetWindowLongW(hwnd, GWL_EXSTYLE, style & !(WS_EX_LAYERED as i32));
+            SetWindowDisplayAffinity(hwnd, wanted);
+            SetWindowLongW(hwnd, GWL_EXSTYLE, style);
+        }
+        let ready = matches();
+        let show = enabled && (!exclude || ready);
+        if show != (IsWindowVisible(hwnd) != 0) {
+            ShowWindow(hwnd, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        }
+        ready
+    }
+}
+
+fn covers_monitor(rc: &RECT, screen: &RECT, zoomed: bool, style: u32) -> bool {
+    // A normal maximized window can cover the monitor with auto-hide taskbars.
+    !(zoomed && style & WS_CAPTION == WS_CAPTION)
+        && rc.left <= screen.left && rc.top <= screen.top
+        && rc.right >= screen.right && rc.bottom >= screen.bottom
+}
+
+fn is_snipping(name: &str) -> bool {
+    matches!(name, "screenclippinghost.exe" | "snippingtool.exe" | "screensketch.exe")
+}
+
+// Win+Shift+S can leave the previous app in the foreground. The clipping
+// surface receives pointer input even when EnumWindows omits its CoreWindow.
+#[derive(Default)]
+struct SnipProbe {
+    checked: Option<Instant>,
+    active: bool,
+}
+
+thread_local! {
+    static SNIP: std::cell::RefCell<SnipProbe> = Default::default();
+}
+
+fn snip_surface_active() -> bool {
+    SNIP.with(|probe| probe.borrow().active)
+}
+
+impl SnipProbe {
+    fn active_at(&mut self, pt: POINT, screen: &RECT) -> bool {
+        if self.checked.is_some_and(|t| t.elapsed() < Duration::from_millis(40)) {
+            return self.active;
+        }
+        self.checked = Some(Instant::now());
+        self.active = unsafe {
+            let target = GetAncestor(WindowFromPoint(pt), GA_ROOT);
+            let mut pid = 0;
+            let mut rect = RECT::default();
+            !target.is_null()
+                && GetWindowLongW(target, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0
+                && GetWindowRect(target, &mut rect) != 0
+                && covers_monitor(&rect, screen, false, 0)
+                && GetWindowThreadProcessId(target, &mut pid) != 0
+                && is_snipping(&process_name(pid))
+        };
+        self.active
+    }
+}
+
 pub fn sample_once() -> Option<PointerPayload> {
     unsafe {
         let mut pt = POINT::default();
@@ -247,31 +352,7 @@ pub fn sample_once() -> Option<PointerPayload> {
             0
         };
         let zoomed = valid_fg && IsZoomed(fg) != 0;
-        let fullscreen = valid_fg
-            && !(zoomed && fg_style & WS_CAPTION == WS_CAPTION)
-            && monitor
-            && rc.left <= info.rcMonitor.left
-            && rc.top <= info.rcMonitor.top
-            && rc.right >= info.rcMonitor.right
-            && rc.bottom >= info.rcMonitor.bottom;
-        let (fullscreen_app, game) = if fullscreen {
-            foreground(pid, &info.rcMonitor)
-        } else {
-            Default::default()
-        };
-        let fullscreen = fullscreen
-            && !matches!(
-                fullscreen_app.as_str(),
-                "screenclippinghost.exe" | "snippingtool.exe" | "screensketch.exe"
-            );
-        let ledge = if valid_fg
-            && !fullscreen
-            && !zoomed
-            && IsIconic(fg) == 0
-            && fg_style & (WS_CAPTION | WS_VISIBLE) == (WS_CAPTION | WS_VISIBLE)
-            && rc.right - rc.left >= 120
-            && rc.bottom - rc.top >= 80
-        {
+        if valid_fg && (fg_style & WS_CAPTION != 0 || fg_style & WS_THICKFRAME != 0) {
             // GetWindowRect includes invisible resize borders on Windows 10/11.
             use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
             let mut frame = RECT::default();
@@ -283,6 +364,29 @@ pub fn sample_once() -> Option<PointerPayload> {
             ) >= 0 && frame.right > frame.left && frame.bottom > frame.top {
                 rc = frame;
             }
+        }
+        let fullscreen = valid_fg && monitor && IsIconic(fg) == 0
+            && IsWindowVisible(fg) != 0
+            && covers_monitor(&rc, &info.rcMonitor, zoomed, fg_style);
+        let (fullscreen_app, game) = if fullscreen {
+            foreground(pid, &info.rcMonitor)
+        } else {
+            Default::default()
+        };
+        // Window snip enumerates even click-through HWNDs. Hide ours during
+        // selection independently of fullscreen preferences and the allowlist.
+        let snipping = (fullscreen && is_snipping(&fullscreen_app))
+            || (monitor && SNIP.with(|probe| probe.borrow_mut().active_at(pt, &info.rcMonitor)));
+        let fullscreen = fullscreen && !snipping;
+        let ledge = if valid_fg
+            && !snipping
+            && !fullscreen
+            && !zoomed
+            && IsIconic(fg) == 0
+            && fg_style & (WS_CAPTION | WS_VISIBLE) == (WS_CAPTION | WS_VISIBLE)
+            && rc.right - rc.left >= 120
+            && rc.bottom - rc.top >= 80
+        {
             Some([rc.left as f64, rc.right as f64, rc.top as f64, rc.bottom as f64])
         } else {
             None
@@ -300,7 +404,7 @@ pub fn sample_once() -> Option<PointerPayload> {
             origin_y: y as f64,
             width: width as f64,
             height: height as f64,
-            covered: monitor && pt.y >= info.rcMonitor.bottom - 3,
+            covered: snipping || (monitor && pt.y >= info.rcMonitor.bottom - 3),
             fullscreen_app,
             game,
             buttons,
@@ -328,12 +432,27 @@ pub fn spawn(app: AppHandle, shared: Arc<BridgeShared>) {
         let mut last: Option<PointerPayload> = None;
         let mut last_change = Instant::now();
         let mut next_check = Instant::now();
+        let mut pending_snip = None;
         loop {
             if Instant::now() >= next_check {
                 check_overlay_bounds(&app);
                 next_check = Instant::now() + Duration::from_millis(500);
             }
             if let Some(mut p) = sample_once() {
+                // Bridge the gap between the shortcut and the first hit on
+                // the clipping UI. Recover even if Windows cancels launch.
+                if SNIP_REQUESTED.swap(false, Ordering::AcqRel) {
+                    pending_snip = Some(Instant::now());
+                }
+                if let Some(start) = pending_snip {
+                    if is_snipping(&p.fullscreen_app) || snip_surface_active()
+                        || start.elapsed() >= Duration::from_secs(2)
+                    {
+                        pending_snip = None;
+                    } else {
+                        p.covered = true;
+                    }
+                }
                 let mut edges = std::mem::take(&mut *EDGES.lock().unwrap());
                 if !edges.is_empty() {
                     let mut mask = last.as_ref().map_or(0, |prev| prev.buttons);
@@ -400,5 +519,36 @@ fn check_overlay_bounds(app: &AppHandle) {
                 SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS,
             );
         }
+    }
+}
+
+#[test]
+fn fullscreen_and_window_snip_are_distinct() {
+    let screen = RECT { left: -1920, top: 0, right: 0, bottom: 1080 };
+    let window = RECT { bottom: 1040, ..screen };
+    assert!(!covers_monitor(&window, &screen, false, WS_POPUP));
+    assert!(!covers_monitor(&screen, &screen, true, WS_CAPTION));
+    assert!(covers_monitor(&screen, &screen, false, WS_POPUP));
+    for host in ["screenclippinghost.exe", "screensketch.exe", "snippingtool.exe"] {
+        assert!(is_snipping(host));
+    }
+    assert!(!is_snipping("player.exe"));
+}
+
+#[test]
+fn layered_window_keeps_click_through_after_capture_toggle() {
+    unsafe {
+        let style = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+        let hwnd = CreateWindowExW(
+            style, windows_sys::w!("STATIC"), std::ptr::null(), WS_POPUP,
+            0, 0, 1, 1, null_mut(), null_mut(), null_mut(), std::ptr::null(),
+        );
+        assert!(!hwnd.is_null());
+        for exclude in [true, false, true] {
+            assert!(sync_overlay(hwnd, false, exclude));
+            assert_eq!(GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & style, style);
+            assert_eq!(IsWindowVisible(hwnd), 0);
+        }
+        DestroyWindow(hwnd);
     }
 }
