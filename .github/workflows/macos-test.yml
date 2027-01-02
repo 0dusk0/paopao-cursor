@@ -41,7 +41,57 @@ jobs:
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
       - name: Build macOS Apple Silicon bundle
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
         run: npx -y @tauri-apps/cli@2 build --features custom-protocol --target aarch64-apple-darwin
+
+      - name: Verify macOS code signature (app and dmg)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p smoke-logs
+
+          APP_PATH=""
+          for app in src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app; do
+            if [ -d "$app" ]; then
+              APP_PATH="$app"
+              break
+            fi
+          done
+          test -n "$APP_PATH"
+
+          {
+            echo "=== App codesign details ==="
+            codesign -dv --verbose=4 "$APP_PATH" 2>&1
+            echo "=== App codesign --verify --deep --strict ==="
+            codesign --verify --deep --strict --verbose=2 "$APP_PATH" 2>&1
+          } | tee smoke-logs/codesign.txt
+
+          for dmg in src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg; do
+            if [ -f "$dmg" ]; then
+              MOUNT_DIR=$(mktemp -d /tmp/paopao-dmg.XXXXXX)
+              hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT_DIR" "$dmg"
+              cleanup() {
+                hdiutil detach "$MOUNT_DIR" -quiet || hdiutil detach "$MOUNT_DIR" -force -quiet || true
+                rmdir "$MOUNT_DIR" 2>/dev/null || true
+              }
+              trap cleanup EXIT
+              DMG_APP=""
+              for app in "$MOUNT_DIR"/*.app; do
+                if [ -d "$app" ]; then
+                  DMG_APP="$app"
+                  break
+                fi
+              done
+              test -n "$DMG_APP"
+              {
+                echo "=== DMG codesign --verify --deep --strict ==="
+                codesign --verify --deep --strict --verbose=2 "$DMG_APP" 2>&1
+              } | tee -a smoke-logs/codesign.txt
+              cleanup
+              trap - EXIT
+            fi
+          done
 
       - name: Smoke test app startup and capture diagnostics
         shell: bash
@@ -176,7 +226,20 @@ jobs:
           targets: x86_64-apple-darwin
 
       - name: Build macOS Intel x64 bundle
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
         run: npx -y @tauri-apps/cli@2 build --features custom-protocol --target x86_64-apple-darwin
+
+      - name: Verify macOS Intel x64 code signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          for app in src-tauri/target/x86_64-apple-darwin/release/bundle/macos/*.app; do
+            if [ -d "$app" ]; then
+              codesign -dv --verbose=4 "$app" 2>&1
+              codesign --verify --deep --strict --verbose=2 "$app" 2>&1
+            fi
+          done
 
       - name: Collect macOS Intel x64 packages
         shell: bash
