@@ -84,7 +84,14 @@
 | **Linux (x64 单文件)** | `PaopaoCursor-linux-x64.AppImage` | 赋予可执行权限（`chmod +x`）后直接运行 |
 | **Linux (Ubuntu / Debian)** | `PaopaoCursor-linux-x64.deb` | `sudo apt install ./PaopaoCursor-linux-x64.deb` |
 | **Linux** | `PaopaoCursor-linux-x64-portable.tar.gz` | 解压后运行 `./PaopaoCursor`（内含 Hyprland、GNOME 和 KDE 桥接脚本） |
-| **macOS (Apple Silicon / Intel)** | `PaopaoCursor-macos-aarch64.dmg` / `x64.dmg` | 挂载后拖入 Applications 即可运行 |
+| **macOS (Apple Silicon / Intel)** | `PaopaoCursor-macos-aarch64.dmg` / `x64.dmg` | 挂载后拖入 Applications；因未购买 Apple 公证证书，首次打开若提示“已损坏”，请见下方终端命令 |
+
+> [!TIP]
+> **macOS 首次打开提示“已损坏，无法打开”怎么办？**
+> 本项目未购买付费 Apple 开发者公证证书，浏览器下载后会被 macOS Gatekeeper 加上隔离标记并拦截。将 `Paopao Cursor.app` 拖入「应用程序」后，在终端执行一次以下命令即可正常打开：
+> ```bash
+> xattr -cr "/Applications/Paopao Cursor.app"
+> ```
 
 
 
