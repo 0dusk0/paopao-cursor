@@ -1,3 +1,11 @@
-name = "paopao-cursor-demo"
-compatibility_date = "2026-01-01"
-pages_build_output_dir = "dist-web"
+name = "poploong-cursor"
+compatibility_date = "2026-12-17"
+
+[assets]
+directory = "./dist-web"
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
