@@ -20,6 +20,7 @@ export function updatePointerPosition(input, p, viewport) {
       const dpr = p.dpr || devicePixelRatio || 1;
       input.ledge = { left: p.ledge[0] / dpr, right: p.ledge[1] / dpr, top: p.ledge[2] / dpr };
     }
+    if (p.ledgeId != null) input.ledge.id = p.ledgeId;
     if (p.ledge[3] > p.ledge[2]) {
       input.ledge.bottom = hasViewport
         ? ((p.ledge[3] - (p.originY || 0)) / p.height) * innerHeight

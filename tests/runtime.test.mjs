@@ -862,3 +862,31 @@ test('share code round-trips character, dyes and team composition, and safely re
     assert.equal(decodeShareCode(invalid), null);
   }
 });
+
+test('Win32 hit testing uses press coordinates even if the pointer moves before the next frame', () => {
+  const config = { behaviorMode: 'stationary' };
+  for (const [key, state] of [['left', 'clickBounce'], ['right', 'clickBounce'], ['middle', 'longStretch'], ['wheel', 'scrollRoll']]) {
+    const ctrl = new PaopaoController(300, 300);
+    const input = { cursorX: 800, cursorY: 700, [key + 'Point']: { x: 300, y: 300 } };
+    if (key === 'wheel') input.scrollDelta = -1;
+    else input[key + 'Clicked'] = true;
+    assert.equal(ctrl.update(1 / 60, input, config).state, state);
+    assert.equal(new PaopaoController(800, 700).update(1 / 60, input, config).state, 'idle');
+  }
+});
+
+test('Windows rendering reduces resolution under sustained load and recovers on a 60 Hz display', async () => {
+  const { createResolutionBudget } = await import('../web/app/frame_gate.js');
+  const budget = createResolutionBudget();
+  let now = 10;
+  const size = () => budget.size(204, 2);
+  assert.equal(size(), 408);
+  assert.equal(budget.size(306, 1), 306);
+  for (let i = 0; i < 60; i++) budget.sample(now += 40, 60);
+  assert.ok(size() < 408);
+  assert.equal(budget.size(306, 1), 306);
+  for (let i = 0; i < 600; i++) budget.sample(now += 1000 / 60, 120);
+  assert.equal(size(), 408);
+  const gate = createFrameGate();
+  for (let i = 0; i < 120; i++) assert.equal(gate(i * 1000 / 60 - (i % 2) * 0.4, 60), true);
+});

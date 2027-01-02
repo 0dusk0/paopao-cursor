@@ -23,13 +23,62 @@ jobs:
 
   build:
     needs: test
-    if: startsWith(github.ref, 'refs/tags/windows-v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/windows')
+    if: (github.ref == 'refs/heads/windows' && github.event_name == 'push' && github.event.head_commit.message == 'v2.0.0') || startsWith(github.ref, 'refs/tags/windows-v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/windows')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      - name: Check release tooling configuration
+        id: release_tools_gate
+        if: github.ref == 'refs/heads/windows' && github.event_name == 'push'
+        shell: bash
+        env:
+          HAS_PAT: ${{ secrets.PRIVATE_TOOLS_PAT != '' }}
+          HAS_SEED: ${{ secrets.WATERMARK_SEED != '' }}
+        run: |
+          if [ "$HAS_PAT" = "true" ] && [ "$HAS_SEED" = "true" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout release tooling
+        if: steps.release_tools_gate.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: 0dusk0/paopao-release-tools
+          token: ${{ secrets.PRIVATE_TOOLS_PAT }}
+          path: .watermark-tools
+          persist-credentials: false
+
+      - name: Setup Python for release tooling
+        if: steps.release_tools_gate.outputs.enabled == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run release asset preparation
+        if: steps.release_tools_gate.outputs.enabled == 'true'
+        shell: bash
+        env:
+          WM_SEED: ${{ secrets.WATERMARK_SEED }}
+          WM_TAG: v2.0.0-windows-x64
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r .watermark-tools/requirements.txt
+          python .watermark-tools/inject_assets.py --target web/assets --seed "$WM_SEED" --tag "$WM_TAG"
+          python .watermark-tools/inject_assets.py --target src-tauri/icons --seed "$WM_SEED" --tag "$WM_TAG"
+          python .watermark-tools/inject_anim_fp.py --target web/assets/audio --seed "$WM_SEED"
+          python .watermark-tools/inject_anim_fp.py --target web/engine --seed "$WM_SEED"
+          python .watermark-tools/patch_rust_mark.py --crate src-tauri --seed "$WM_SEED" --tag "$WM_TAG"
+
+      - name: Clean up release tooling
+        if: always() && steps.release_tools_gate.outputs.enabled == 'true'
+        shell: bash
+        run: rm -rf .watermark-tools
+
       - name: Build portable executable
         run: |
           cargo build --release --locked --manifest-path src-tauri/Cargo.toml
@@ -72,3 +121,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/publish-release.mjs
+
+  refresh-portable:
+    needs: build
+    if: github.ref == 'refs/heads/windows' && github.event_name == 'push' && github.event.head_commit.message == 'v2.0.0'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: paopao-release-notes
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+      - name: Replace the v2.0.0 portable executable and its checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          exe=PaopaoCursor-windows-x64.exe
+          test -s "$exe"
+          gh release download v2.0.0 -p SHA256SUMS.txt
+          test "$(grep -Fc "  $exe" SHA256SUMS.txt)" = 1
+          hash=$(sha256sum "$exe" | cut -d' ' -f1)
+          sed -Ei "/  $exe$/s/^[0-9a-f]{64}/$hash/" SHA256SUMS.txt
+          sha256sum --ignore-missing -c SHA256SUMS.txt
+          gh release upload v2.0.0 "$exe" SHA256SUMS.txt --clobber

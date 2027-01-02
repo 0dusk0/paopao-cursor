@@ -596,7 +596,7 @@ test('longnian gets horizontal clearance and follows overlapping ledges during s
 for (const hz of [30, 60, 120]) {
   test(`perch climbs opposite sides in steps before sibling play at ${hz} Hz`, () => {
     const team = new PaopaoTeam(new PaopaoController(300, 600));
-    const cfg = { ...normalizeSettings({ teamCount: 2, behaviorMode: 'perch', paopao: 'nian',
+    const cfg = { ...normalizeSettings({ teamCount: 2, behaviorMode: 'perch', windowClimb: true, paopao: 'nian',
       team: [{ paopao: 'nian' }, { paopao: 'dusk' }] }), bounds, boxSizePx: 204 };
     const ledge = { left: 260, right: 990, top: 240, bottom: 580 };
     const input = { cursorX: 1190, cursorY: 710, ledge };
@@ -623,7 +623,7 @@ for (const hz of [30, 60, 120]) {
 
 test('one-sided climb queues, retargets, cancels on loss and jumps when both sides are blocked', () => {
   const team = new PaopaoTeam(new PaopaoController(300, 600));
-  const cfg = { ...normalizeSettings({ teamCount: 3, behaviorMode: 'perch' }), bounds, boxSizePx: 180 };
+  const cfg = { ...normalizeSettings({ teamCount: 3, behaviorMode: 'perch', windowClimb: true }), bounds, boxSizePx: 180 };
   const input = { cursorX: 1180, cursorY: 700, ledge: { left: 0, right: 850, top: 250, bottom: 550 } };
   const step = () => team.update(1 / 60, input, cfg);
   const seen = new Set();
@@ -647,4 +647,64 @@ test('one-sided climb queues, retargets, cancels on loss and jumps when both sid
   input.ledge = { left: 0, right: 1300, top: 250, bottom: 500 };
   for (let i = 0; i < 60; i++) assert.ok(step().every(m => m.state !== 'climb'));
   assert.ok(step().every(m => m.y === 250));
+});
+
+test('Win32 dragging carries a social pair and switching HWND restarts the climb', () => {
+  const team = new PaopaoTeam(new PaopaoController(300, 600));
+  const cfg = { ...normalizeSettings({
+    teamCount: 2, behaviorMode: 'perch', windowClimb: true, paopao: 'nian',
+    team: [{ paopao: 'nian' }, { paopao: 'dusk' }],
+  }), bounds, boxSizePx: 160 };
+  const ledge = { id: 10, left: 200, right: 800, top: 220, bottom: 550 };
+  const step = () => team.update(1 / 60, { cursorX: 1190, cursorY: 720, ledge }, cfg);
+  for (let i = 0; i < 185; i++) {
+    const x = 200 + (i % 2) * 35;
+    Object.assign(ledge, { left: x, right: x + 600, top: x + 20, bottom: x + 350 });
+    step();
+  }
+  assert.ok(team.controllers.every(c => !c._jumpDur && c._socialTimer > 0));
+  const before = step();
+  ledge.left += 200;
+  ledge.right += 200;
+  ledge.top += 80;
+  ledge.bottom += 80;
+  const after = step();
+  after.forEach((m, i) => {
+    assert.equal(m.state, 'social');
+    assert.ok(Math.abs(m.x - before[i].x - 200) < 0.01);
+    assert.equal(m.y, ledge.top);
+  });
+  ledge.id++;
+  step();
+  assert.ok(team.controllers.every(c => c._jumpDur > 0 && !c._socialTimer));
+});
+
+test('optional window climbing keeps perching, follows moves and handles a mid-climb toggle', () => {
+  for (const id of [undefined, 73]) {
+    const team = new PaopaoTeam(new PaopaoController(310, 610));
+    const cfg = { ...normalizeSettings({ behaviorMode: 'perch' }), bounds, boxSizePx: 160 };
+    const input = { cursorX: 1180, cursorY: 700, ledge: { id, left: 240, right: 900, top: 240, bottom: 600 } };
+    const step = () => team.update(1 / 60, input, cfg)[0];
+    assert.equal(cfg.windowClimb, false);
+    cfg.windowClimb = normalizeSettings({ windowClimb: true }).windowClimb;
+    for (let i = 0; i < 40; i++) step();
+    assert.equal(step().state, 'climb');
+    cfg.windowClimb = normalizeSettings({}).windowClimb;
+    const land = () => {
+      for (let i = 0; i < 50; i++) assert.notEqual(step().state, 'climb');
+      assert.equal(team.modes[0], 'perch');
+      assert.equal(step().y, input.ledge.top);
+    };
+    land();
+    input.ledge = { ...input.ledge, left: 310, right: 970, top: 300 };
+    land();
+    input.ledge = null;
+    step();
+    assert.equal(team.modes[0], 'roam');
+    input.ledge = { id, left: 200, right: 880, top: 220, bottom: 550 };
+    land();
+    cfg.windowClimb = true;
+    assert.equal(step().y, 220);
+    assert.equal(team.controllers[0]._jumpDur, 0);
+  }
 });

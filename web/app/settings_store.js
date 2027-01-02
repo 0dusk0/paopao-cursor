@@ -65,6 +65,7 @@ export function normalizeSettings(raw = {}) {
     lit: raw.lit !== false,
     stickerBorder: raw.stickerBorder !== false,
     footprints: raw.footprints === true,
+    windowClimb: raw.windowClimb === true,
     footprintStyle: Object.hasOwn(FOOTPRINT_STYLES, raw.footprintStyle) ? raw.footprintStyle : 'auto',
     behaviorMode: ['follow', 'roam', 'stationary', 'perch'].includes(raw.behaviorMode) ? raw.behaviorMode : 'follow',
     followDistPx: Math.min(340, Math.max(36, Math.round(Number(raw.followDistPx) || 56))),

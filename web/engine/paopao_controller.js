@@ -441,6 +441,23 @@ export class PaopaoController {
     this._lastCurX = input.cursorX;
     this._lastCurY = input.cursorY;
 
+    // Win32 identifies the window even across large moves and DPI changes.
+    // Carry the local walking target and social pose with the slot before hit testing.
+    const prevSlot = this._perchLedge;
+    const sameWindow = behavior === BehaviorMode.Perch && input.ledge?.id != null
+      && prevSlot?.id === input.ledge.id && cfg.perchSlot;
+    if (sameWindow) {
+      const dx = cfg.perchSlot.homeX - prevSlot.homeX;
+      if (!this._jumpDur) {
+        this.posX += dx;
+        this.posY = input.ledge.top;
+        this._roamTargetX += dx;
+      }
+      prevSlot.left = cfg.perchSlot.minX;
+      prevSlot.right = cfg.perchSlot.maxX;
+      prevSlot.top = input.ledge.top;
+      prevSlot.homeX = cfg.perchSlot.homeX;
+    }
     const distToRawCur = Math.hypot(input.cursorX - this.posX, input.cursorY - this.posY);
     const isFollow = behavior === BehaviorMode.Follow;
     const nearPet = distToRawCur < 120;
@@ -459,24 +476,29 @@ export class PaopaoController {
     this._shakeEnergy = Math.max(0, this._shakeEnergy - dt * 2.4);
     this._petEnergy = Math.max(0, this._petEnergy - dt * 1.1);
 
-    const allowClickReact = isFollow || nearPet;
-    if (this._demoClip === 'sleep' && allowClickReact &&
-        (input.leftClicked || input.rightClicked || input.middleClicked || input.scrollDelta || cDist > 4 && this._demoTimer < this._demoDur)) {
+    const hit = point => isFollow || (point
+      ? Math.hypot(point.x - this.posX, point.y - this.posY) < 120 : nearPet);
+    const left = input.leftClicked && hit(input.leftPoint);
+    const right = input.rightClicked && hit(input.rightPoint);
+    const middle = input.middleClicked && hit(input.middlePoint);
+    const scroll = input.scrollDelta && hit(input.wheelPoint);
+    if (this._demoClip === 'sleep' &&
+        (left || right || middle || scroll || ((isFollow || nearPet) && cDist > 4 && this._demoTimer < this._demoDur))) {
       this._demoTimer = 0;
       this._demoClip = null;
     }
-    if (allowClickReact && actionOn('click') && (input.leftClicked || input.rightClicked)) {
+    if (actionOn('click') && (left || right)) {
       this._wakeIfSleeping();
       this.cancelSocial();
       this._cuddleTarget = null;
       this._clickTimer = this._clickDur = 0.50;
       this._idleTimer = 0;
-      this._emit('hit', { side: input.rightClicked ? 'right' : 'left' });
+      this._emit('hit', { side: right ? 'right' : 'left' });
     }
-    if (allowClickReact && actionOn('stretch') && input.middleClicked) {
+    if (middle && actionOn('stretch')) {
       this.triggerDemo('longStretch', 2.8);
     }
-    if (allowClickReact && actionOn('scroll') && Math.abs(input.scrollDelta || 0) > 0.02) {
+    if (scroll && actionOn('scroll') && Math.abs(input.scrollDelta) > 0.02) {
       this._wakeIfSleeping();
       this.cancelSocial();
       this._cuddleTarget = null;
@@ -523,7 +545,7 @@ export class PaopaoController {
     if (this._socialTimer > 0 && behavior === BehaviorMode.Perch && this._perchLedge && input.ledge) {
       const l = input.ledge;
       const home = cfg.perchSlot?.homeX;
-      if (Math.abs(l.top - this._perchLedge.top) > 16 || l.right < this._perchLedge.left || l.left > this._perchLedge.right
+      if (l.id !== this._perchLedge.id || Math.abs(l.top - this._perchLedge.top) > 16 || l.right < this._perchLedge.left || l.left > this._perchLedge.right
           || home < this._perchLedge.left - 24 || home > this._perchLedge.right + 24) {
         this.cancelSocial();
       }
@@ -649,13 +671,23 @@ export class PaopaoController {
         const ledgeY = clamp(ledge.top, 24, bounds.maxY);
         const homeX = clamp(cfg.perchSlot?.homeX ?? this.posX, lMin, lMax);
         const prev = this._perchLedge;
-        const plan = planClimb(ledge, cfg.perchSlot, bounds, boxSize, this.posX, paopao === 'longnian');
-        const shifted = !prev
-          || (this._climb && (!plan || plan.side !== this._climb.side || Math.abs(plan.rise - this._climb.rise) > 16))
+        const plan = cfg.windowClimb === true && (!sameWindow || this._climb)
+          ? planClimb(ledge, cfg.perchSlot, bounds, boxSize, this.posX, paopao === 'longnian') : null;
+        if (sameWindow && this._climb) {
+          // Keep elapsed progress. If the wall is blocked, finish with a short jump.
+          if (!plan || plan.side !== this._climb.side) {
+            this._climb = null;
+            this._jumpStart = { x: this.posX, y: this.posY };
+            this._jumpT = 0;
+            this._jumpDur = 0.35;
+          } else this._climb.rise = plan.rise;
+        }
+        const shifted = !prev || prev.id !== ledge.id || (!sameWindow && (
+          (this._climb && (!plan || plan.side !== this._climb.side || Math.abs(plan.rise - this._climb.rise) > 16))
           || (this._jumpDur > 0 && Math.abs(homeX - this._jumpEnd.x) > 24)
           || Math.abs(ledgeY - prev.top) > 16
           || homeX < prev.left - 24 || homeX > prev.right + 24
-          || (this._jumpDur <= 0 && Math.abs(this.posY - ledgeY) > 16);
+          || (this._jumpDur <= 0 && Math.abs(this.posY - ledgeY) > 16)));
         if (shifted) {
           this._wakeIfSleeping();
           this.cancelSocial();
@@ -670,7 +702,7 @@ export class PaopaoController {
           this._roamTargetX = homeX;
           this._roamTargetY = ledgeY;
         }
-        this._perchLedge = { left: lMin, right: lMax, top: ledgeY };
+        this._perchLedge = { left: lMin, right: lMax, top: ledgeY, homeX, id: ledge.id };
 
         if (this._jumpDur > 0) {
           this._jumpT += dt;

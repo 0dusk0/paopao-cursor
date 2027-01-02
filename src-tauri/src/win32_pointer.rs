@@ -35,7 +35,12 @@ pub(crate) fn virtual_screen() -> (i32, i32, i32, i32) {
 }
 
 static LISTENER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-static EDGES: Mutex<std::collections::VecDeque<(u32, bool)>> =
+struct ButtonEdge {
+    bit: u32,
+    down: bool,
+    point: POINT,
+}
+static EDGES: Mutex<std::collections::VecDeque<ButtonEdge>> =
     Mutex::new(std::collections::VecDeque::new());
 const RELOAD: u32 = WM_APP + 1;
 
@@ -67,6 +72,9 @@ unsafe extern "system" fn raw_window(hwnd: HWND, msg: u32, w: usize, l: isize) -
                 WHEEL.fetch_sub(data.usButtonData as i16 as i32, Ordering::Relaxed);
             }
             if flags & 63 != 0 {
+                // Keep the event position even if the cursor moves before sampling.
+                let pos = GetMessagePos();
+                let point = POINT { x: pos as i16 as i32, y: (pos >> 16) as i16 as i32 };
                 let mut edges = EDGES.lock().unwrap();
                 for (bit, down, up) in [
                     (1, RI_MOUSE_LEFT_BUTTON_DOWN, RI_MOUSE_LEFT_BUTTON_UP),
@@ -74,10 +82,10 @@ unsafe extern "system" fn raw_window(hwnd: HWND, msg: u32, w: usize, l: isize) -
                     (4, RI_MOUSE_RIGHT_BUTTON_DOWN, RI_MOUSE_RIGHT_BUTTON_UP),
                 ] {
                     if flags & down != 0 {
-                        edges.push_back((bit, true));
+                        edges.push_back(ButtonEdge { bit, down: true, point });
                     }
                     if flags & up != 0 {
-                        edges.push_back((bit, false));
+                        edges.push_back(ButtonEdge { bit, down: false, point });
                     }
                 }
             }
@@ -264,6 +272,17 @@ pub fn sample_once() -> Option<PointerPayload> {
             && rc.right - rc.left >= 120
             && rc.bottom - rc.top >= 80
         {
+            // GetWindowRect includes invisible resize borders on Windows 10/11.
+            use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+            let mut frame = RECT::default();
+            if DwmGetWindowAttribute(
+                fg,
+                DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+                (&mut frame as *mut RECT).cast(),
+                std::mem::size_of::<RECT>() as u32,
+            ) >= 0 && frame.right > frame.left && frame.bottom > frame.top {
+                rc = frame;
+            }
             Some([rc.left as f64, rc.right as f64, rc.top as f64, rc.bottom as f64])
         } else {
             None
@@ -293,6 +312,7 @@ pub fn sample_once() -> Option<PointerPayload> {
                     .iter()
                     .any(|id| cursor.hCursor == LoadCursorW(null_mut(), *id)),
             dpr: 1.0,
+            ledge_id: ledge.map(|_| fg as usize),
             ledge,
         })
     }
@@ -317,7 +337,7 @@ pub fn spawn(app: AppHandle, shared: Arc<BridgeShared>) {
                 let mut edges = std::mem::take(&mut *EDGES.lock().unwrap());
                 if !edges.is_empty() {
                     let mut mask = last.as_ref().map_or(0, |prev| prev.buttons);
-                    while let Some((bit, down)) = edges.pop_front() {
+                    while let Some(ButtonEdge { bit, down, point }) = edges.pop_front() {
                         if down {
                             mask |= bit;
                         } else {
@@ -325,6 +345,8 @@ pub fn spawn(app: AppHandle, shared: Arc<BridgeShared>) {
                         }
                         let mut edge = p.clone();
                         edge.buttons = mask;
+                        edge.x = point.x as f64;
+                        edge.y = point.y as f64;
                         store_and_emit(&app, &shared, edge.clone());
                         last = Some(edge);
                     }

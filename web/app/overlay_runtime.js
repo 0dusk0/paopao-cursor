@@ -1,6 +1,6 @@
 import { hideFullscreen } from './desktop_controls.js';
 import { PaopaoTeam } from '../engine/paopao_team.js';
-import { createFrameGate, createTeamBudget } from './frame_gate.js';
+import { createFrameGate, createTeamBudget, createResolutionBudget } from './frame_gate.js';
 import { updatePointerPosition } from './pointer_position.js';
 import { PaopaoRig } from '../engine/paopao_rig.js';
 import { PaopaoWebGLRenderer } from '../engine/paopao_rig_gl.js';
@@ -20,6 +20,59 @@ const ambientFx = new AmbientFx();
 const canvases = [paopaoCanvas];
 const renderers = new Map();
 const lastReady = new WeakMap();
+const fallbackFrames = new WeakMap();
+
+// Never queue animation history on a slow CPU. Each slot takes the newest
+// pose when its previous job has finished, while CSS keeps following the cursor.
+function drawFallback(ctx, pose, opts) {
+  const standard = opts.lit && opts.outlineScale === 1 && opts.stickerBorder &&
+    !opts.customCoat && !opts.customAccent && !opts.customEye;
+  const sheet = standard && ['idle', 'walk', 'run', 'skidBrake'].includes(opts.state);
+  let job = fallbackFrames.get(ctx.canvas);
+  if (!sheet && typeof Worker !== 'undefined' && job !== null) {
+    if (!job) {
+      try {
+        const worker = new Worker(new URL('../engine/thumbnail_worker.js', import.meta.url), { type: 'module' });
+        job = { worker, buffer: document.createElement('canvas') };
+        fallbackFrames.set(ctx.canvas, job);
+        worker.onmessage = ({ data: { pixels } }) => {
+          const { buffer, size } = job;
+          if (buffer.width !== size || buffer.height !== size) buffer.width = buffer.height = size;
+          buffer.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer), size, size), 0, 0);
+          job.ready = job.pending;
+          job.pending = null;
+        };
+        worker.onerror = () => {
+          worker.terminate();
+          fallbackFrames.set(ctx.canvas, null);
+        };
+      } catch {
+        fallbackFrames.set(ctx.canvas, null);
+      }
+    }
+    if (job) {
+      const key = opts.paopao + '/' + opts.state;
+      if (!job.pending) {
+        const size = job.size = Math.min(144, opts.width);
+        job.pending = key;
+        job.worker.postMessage({ pose, opts: { ...opts, width: size, height: size, aa: false,
+          masterAlpha: 1, subpixelX: 0, subpixelY: 0 } });
+      }
+      if (job.ready === key) {
+        ctx.globalAlpha = opts.masterAlpha;
+        ctx.drawImage(job.buffer, opts.subpixelX, opts.subpixelY, opts.width, opts.height);
+        ctx.globalAlpha = 1;
+        return;
+      }
+    }
+  }
+  PaopaoRig.draw(ctx, pose, { ...opts, startup: sheet || !!job });
+}
+
+function releaseFallback(canvas) {
+  fallbackFrames.get(canvas)?.worker.terminate();
+  fallbackFrames.delete(canvas);
+}
 
 function directRenderer(canvas) {
   if (!renderers.has(canvas)) {
@@ -107,6 +160,7 @@ let curOpacity = 1.0;
 let lastFrameMs = performance.now();
 const shouldRender = createFrameGate();
 const budget = createTeamBudget();
+const resolution = createResolutionBudget();
 let gotFirstInput = false;
 let firstFrameDrawn = false;
 let renderFailed = false;
@@ -233,7 +287,12 @@ if (isTauri) {
     if (!p) return;
     const { cursorX, cursorY } = input;
     updatePointerPosition(input, p, window);
-    const ledgeChanged = JSON.stringify(p.ledge || null) !== JSON.stringify(lastPointer?.ledge || null);
+    const old = lastPointer?.ledge;
+    const ledgeChanged = p.ledgeId !== lastPointer?.ledgeId || p.ledge?.length !== old?.length
+      || p.ledge?.some((value, i) => value !== old[i]);
+    const visibilityChanged = !lastPointer || p.covered !== lastPointer.covered ||
+      p.fullscreen !== lastPointer.fullscreen || p.fullscreenApp !== lastPointer.fullscreenApp ||
+      p.game !== lastPointer.game;
     if (!lastPointer || cursorX !== input.cursorX || cursorY !== input.cursorY ||
         p.buttons !== lastPointer.buttons || p.wheel || p.busy !== lastPointer.busy ||
         p.textCursor !== lastPointer.textCursor || p.covered !== lastPointer.covered ||
@@ -254,7 +313,7 @@ if (isTauri) {
     input.game = !!p.game;
     input.covered = !!p.covered;
     input.busy = !!p.busy;
-    syncCursor(store.now);
+    if (visibilityChanged || !lastFlags) syncCursor(store.now);
     resumeIfVisible(store.now);
 
     const btns = p.buttons | 0;
@@ -278,12 +337,19 @@ if (isTauri) {
       prevButtons = btns;
       return;
     }
-    if (leftDown && !prevLeft) { input.leftClicked = true; lastClickMs = performance.now(); }
-    if (midDown && !prevMid) { input.middleClicked = true; lastClickMs = performance.now(); }
-    if (rightDown && !prevRight) { input.rightClicked = true; lastClickMs = performance.now(); }
+    if (btns & ~prevButtons) {
+      const point = { x: input.cursorX, y: input.cursorY };
+      lastClickMs = performance.now();
+      if (leftDown && !prevLeft) { input.leftClicked = true; input.leftPoint = point; }
+      if (midDown && !prevMid) { input.middleClicked = true; input.middlePoint = point; }
+      if (rightDown && !prevRight) { input.rightClicked = true; input.rightPoint = point; }
+    }
     prevButtons = btns;
 
-    if (Number.isFinite(p.wheel)) input.scrollDelta += p.wheel;
+    if (Number.isFinite(p.wheel) && p.wheel) {
+      input.wheelPoint = { x: input.cursorX, y: input.cursorY };
+      input.scrollDelta = Math.max(-6, Math.min(6, input.scrollDelta + p.wheel));
+    }
   })).then(() => {
     store.invoke('overlay_ready').catch(() => {});
   }).catch(() => {});
@@ -380,6 +446,7 @@ function tick(nowMs) {
 function renderFrame(nowMs) {
   const cfg = store.now;
   const effectiveCap = budget.cap(cfg.fpsCap);
+  if (windowsDesktop) resolution.sample(nowMs, effectiveCap);
   if (!shouldRender(nowMs, effectiveCap)) return;
 
   const dt = Math.min(0.1, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
@@ -408,6 +475,7 @@ function renderFrame(nowMs) {
     teamCount: cfg.teamCount, team: cfg.team,
     paopao: cfg.paopao,
     behaviorMode: cfg.behaviorMode,
+    windowClimb: cfg.windowClimb,
     followDistPx: cfg.followDistPx,
     boxSizePx: cssSize,
     speedMode: cfg.speedMode,
@@ -439,6 +507,7 @@ function renderFrame(nowMs) {
   audio.syncTeamLoops(members);
   while (canvases.length > members.length) {
     const canvas = canvases.pop();
+    releaseFallback(canvas);
     const renderer = renderers.get(canvas);
     renderer?.dispose();
     renderer?.canvas.remove();
@@ -452,6 +521,7 @@ function renderFrame(nowMs) {
     (renderers.get(previous)?.canvas || previous).before(canvas);
     canvases.push(canvas);
   }
+  compiledThisFrame = false;
   members.forEach((out, i) => drawMember(canvases[i], out, cfg, cssSize));
 }
 
@@ -483,11 +553,15 @@ function drawFxLayer(canvas, ctx, bounds, draw) {
   canvas.style.transform = `translate3d(${left}px, ${top}px, 0)`;
 }
 
+let compiledThisFrame = false;
 function drawMember(paopaoCanvas, out, cfg, cssSize) {
   const renderer = directRenderer(paopaoCanvas);
 
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const pxSize = Math.round(cssSize * dpr);
+  const nativeScale = Math.min(window.devicePixelRatio || 1, 2);
+  const pxSize = windowsDesktop
+    ? resolution.size(cssSize, nativeScale)
+    : Math.round(cssSize * nativeScale);
+  const dpr = pxSize / cssSize;
 
   const rawLeft = out.x - cssSize * 0.5;
   const rawTop = out.y - cssSize * 0.69;
@@ -522,8 +596,13 @@ function drawMember(paopaoCanvas, out, cfg, cssSize) {
     customEye: custom.eye,
   };
 
-  let direct = renderer?.renderToCanvas(out.pose, opts);
+  // Vulkan can link synchronously. Avoid linking the whole team in one tick.
+  const cold = windowsDesktop && renderer?.available && !renderer.parallel &&
+    !renderer.programs.has(getPaopao(out.paopao).index);
+  let direct = cold && compiledThisFrame ? null : renderer?.renderToCanvas(out.pose, opts);
+  if (cold) compiledThisFrame = true;
   if (direct) {
+    if (fallbackFrames.has(paopaoCanvas)) releaseFallback(paopaoCanvas);
     lastReady.set(renderer, out.paopao);
     PaopaoRig.releaseMotion(out.paopao);
   } else if (renderer?.isPending(getPaopao(out.paopao).index)) {
@@ -541,7 +620,8 @@ function drawMember(paopaoCanvas, out, cfg, cssSize) {
     }
     const ctx = paopaoCanvas.getContext('2d');
     ctx.clearRect(0, 0, pxSize, pxSize);
-    PaopaoRig.draw(ctx, out.pose, opts);
+    if (windowsDesktop) drawFallback(ctx, out.pose, opts);
+    else PaopaoRig.draw(ctx, out.pose, opts);
   }
   const visible = direct || paopaoCanvas;
   visible.style.zIndex = String(100 + Math.round(out.y));

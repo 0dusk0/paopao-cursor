@@ -7,6 +7,18 @@ fn main() {
             paopao_cursor_lib::windows_cursor::own_arrow();
             return;
         }
+        // ANGLE's D3D11 compiler can spend tens of seconds on the SDF shader.
+        // Select the backend before WebView2 starts, respecting explicit overrides.
+        let args = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+        if !args.contains("--use-angle") && !args.contains("--disable-gpu")
+            && !args.contains("--disable-vulkan") && !args.contains("--enable-features=")
+            && !args.contains("--disable-features=Vulkan")
+        {
+            std::env::set_var(
+                "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                format!("{args} --use-angle=vulkan --enable-features=Vulkan"),
+            );
+        }
     }
     #[cfg(target_os = "linux")]
     {

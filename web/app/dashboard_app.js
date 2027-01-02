@@ -263,6 +263,7 @@ function initUI() {
   $('#opt-lit').onchange = (e) => store.set({ lit: e.target.checked });
   $('#opt-sticker').onchange = (e) => store.set({ stickerBorder: e.target.checked });
   $('#opt-footprints').onchange = (e) => store.set({ footprints: e.target.checked });
+  $('#opt-climb').onchange = (e) => store.set({ windowClimb: e.target.checked });
   const fpStyleEl = $('#opt-footprint-style');
   for (const [id, label] of Object.entries(FOOTPRINT_STYLES)) fpStyleEl.add(new Option(label, id));
   fpStyleEl.onchange = (e) => store.set({ footprintStyle: e.target.value });
@@ -576,6 +577,9 @@ function syncUI(cfg) {
 
   $$('#mode-seg button').forEach((b) => b.classList.toggle('active', b.dataset.mode === cfg.behaviorMode));
   $('#dock-row').style.display = cfg.behaviorMode === 'stationary' ? 'flex' : 'none';
+  const hasPerch = cfg.behaviorMode === 'perch' || cfg.team.slice(1, cfg.teamCount).some(m => m.mode === 'perch');
+  $('#climb-row').style.display = hasPerch ? 'flex' : 'none';
+  $('#opt-climb').checked = cfg.windowClimb;
 
   $('#opt-lit').checked = cfg.lit;
   $('#opt-sticker').checked = cfg.stickerBorder;
@@ -733,6 +737,7 @@ function stageLoop(ts) {
     team: cfg.team, teamCount: cfg.teamCount,
     paopao: cfg.paopao,
     behaviorMode: cfg.behaviorMode,
+    windowClimb: cfg.windowClimb,
     followDistPx: Math.min(cfg.followDistPx, Math.max(36, Math.min(w - 140, h - 145) * 0.5)),
     boxSizePx: box / dpr,
     speedMode: cfg.speedMode,

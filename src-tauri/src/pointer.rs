@@ -27,6 +27,8 @@ pub struct PointerPayload {
     pub fullscreen_app: String,
     #[cfg(target_os = "windows")]
     pub game: bool,
+    #[cfg(target_os = "windows")]
+    pub ledge_id: Option<usize>,
     pub busy: bool,
     pub dpr: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
