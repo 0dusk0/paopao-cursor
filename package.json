@@ -7,6 +7,8 @@
   "scripts": {
     "test": "node --test tests/*.test.mjs",
     "web": "node scripts/dev-server.mjs",
+    "build:web": "node scripts/build-web.mjs",
+    "preview:web": "node scripts/build-web.mjs && node scripts/dev-server.mjs --dist",
     "preview-sheet": "node scripts/generate-previews.mjs",
     "preview-gif": "node scripts/generate-gifs.mjs",
     "package:arch": "node scripts/package-linux.mjs --arch",

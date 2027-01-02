@@ -4,7 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const WEB_ROOT = path.resolve(__dirname, '..', 'web');
+const USE_DIST = process.argv.includes('--dist');
+const WEB_ROOT = path.resolve(__dirname, '..', USE_DIST ? 'dist-web' : 'web');
 const PORT = Number(process.env.PORT || 1420);
 const HOST = process.env.HOST || '127.0.0.1';
 
@@ -25,7 +26,8 @@ const MIME = {
 
 const server = http.createServer((req, res) => {
   const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
-  let rel = urlPath === '/' ? '/dashboard.html' : urlPath;
+  const defaultPage = USE_DIST ? '/index.html' : '/dashboard.html';
+  let rel = urlPath === '/' ? defaultPage : urlPath;
   const fullPath = path.resolve(WEB_ROOT, '.' + rel);
 
   if (!fullPath.startsWith(WEB_ROOT)) {
@@ -50,6 +52,11 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Paopao Cursor dev server listening at http://${HOST}:${PORT}/dashboard.html`);
-  console.log(`Overlay preview available at         http://${HOST}:${PORT}/overlay.html`);
+  if (USE_DIST) {
+    console.log(`Paopao Cursor deploy preview listening at http://${HOST}:${PORT}/`);
+    console.log(`Dashboard available at                   http://${HOST}:${PORT}/dashboard.html`);
+  } else {
+    console.log(`Paopao Cursor dev server listening at http://${HOST}:${PORT}/dashboard.html`);
+    console.log(`Overlay preview available at         http://${HOST}:${PORT}/overlay.html`);
+  }
 });
