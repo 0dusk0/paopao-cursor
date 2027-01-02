@@ -11,17 +11,8 @@ import { createSettingsStore } from './app/settings_store.js';
 import { createFrameGate, createTeamBudget } from './app/frame_gate.js';
 import { encodeShareCode, readShareHash, buildShareHash } from './app/share_code.js';
 
-const FIRST_VISIT_KEY = 'paopao-cursor:demo-init';
 const ROSTER_KEY = 'paopao-cursor:demo-roster:v1';
 const store = createSettingsStore();
-
-// First-time online visitors get footprints on by default for immediate visual flair.
-try {
-  if (!localStorage.getItem(FIRST_VISIT_KEY)) {
-    localStorage.setItem(FIRST_VISIT_KEY, '1');
-    if (!store.now.footprints) store.set({ footprints: true });
-  }
-} catch {}
 
 // Unlimited, freely selectable roster (ordered list of species IDs, e.g. ['dusk', 'nian', 'nian', ...]).
 let roster = [];
