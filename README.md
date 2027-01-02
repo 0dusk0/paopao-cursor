@@ -158,41 +158,42 @@ npm run preview-sheet
 
 #### Linux 启动与显示后端
 
-控制面板先显示控件，再逐帧生成预览。悬浮层收到首个指针坐标后开始绘制。自定义指针完成首次绘制前会保留系统光标。托盘服务的检测在 Wayland 会话中异步进行，关闭面板后泡泡继续运行。再次启动程序会唤起已有面板，也可以在「声音与系统」中退出程序。Linux 登录自启动使用用户配置目录下的 `autostart/paopao-cursor.desktop`。
+启动时，控制面板会先渲染控件，再逐帧生成预览；悬浮层在接收到首个指针坐标后开始绘制，且在自定义指针完成首次绘制前保留系统光标。Wayland 会话中，托盘服务检测将异步执行，Linux 登录自启动通过用户配置目录下的 `autostart/paopao-cursor.desktop` 实现。
 
-- Hyprland 优先使用原生 Wayland，首次定位后再检测全屏状态。
-- GNOME Wayland 和 Plasma 6 在有 XWayland 时优先用它承载悬浮窗，仍由扩展或 KWin 提供全局坐标。可用 `GDK_BACKEND=wayland paopao-cursor` 指定原生窗口。原生 GNOME 在扩展发来坐标前不会显示悬浮层。KWin 脚本启动失败时会有限次重试。
-- X11 会话直接采样 X11，不启动桌面扩展桥接。程序保留用户显式设置的 `GDK_BACKEND`。面板显示 XWayland 时，原生 Wayland 窗口内的跟随可能受限。
+- **Hyprland**：优先使用原生 Wayland，完成首次定位后再检测全屏状态。
+- **GNOME Wayland 与 Plasma 6**：存在 XWayland 时优先用其承载悬浮窗，全局坐标仍由扩展或 KWin 提供；如需原生窗口，可通过 `GDK_BACKEND=wayland paopao-cursor` 显式指定。原生 GNOME 在扩展上报坐标前不会显示悬浮层；KWin 脚本启动失败时会自动重试。
+- **X11 会话**：直接采样 X11 事件，程序会保留用户显式设置的 `GDK_BACKEND`。当面板显示为 XWayland 时，窗口内的跟随效果可能会不如原生 Wayland 。
 
 #### Arch Linux 与 Hyprland
 
-在 Hyprland 会话的终端内运行。用本地打包命令生成的安装包可直接安装，以下命令从项目根目录执行。
+请在 Hyprland 会话的终端中从项目根目录执行以下命令运行，即可安装并启动本地打包生成的安装包：
 
 ```bash
 sudo pacman -U dist/paopao-cursor-2.0.0-1-x86_64.pkg.tar.zst
 paopao-cursor
 ```
 
-也支持在 Arch Linux 上从源码构建。安装依赖 `base-devel rust webkit2gtk-4.1 gtk3 gtk-layer-shell libayatana-appindicator nodejs npm` 后，依次运行 `(cd src-tauri && cargo build --release --locked)` 和 `npm run package:arch`。便携包运行同样依赖 GTK3、WebKitGTK 4.1、`gtk-layer-shell` 和 `libayatana-appindicator`。
+Arch Linux 同样支持源码构建。安装依赖 `base-devel rust webkit2gtk-4.1 gtk3 gtk-layer-shell libayatana-appindicator nodejs npm` 后，依次执行 `(cd src-tauri && cargo build --release --locked)` 与 `npm run package:arch`。便携包运行时同样依赖 GTK3、WebKitGTK 4.1、`gtk-layer-shell` 与 `libayatana-appindicator`。
 
-- **运行机制**：通过 [Hyprland IPC](https://wiki.hypr.land/ipc/) 获取光标位置及当前工作区的全屏状态；悬浮层基于 GTK3 layer-shell 实现（命名空间为 `paopao-cursor`），无需配置窗口规则，也无需 `root` 或 `input` 组权限。
-- **连接排查**：若控制面板未连接，请确认当前终端已继承 `HYPRLAND_INSTANCE_SIGNATURE`、`WAYLAND_DISPLAY` 和 `XDG_RUNTIME_DIR` 环境变量。若环境中设置过 `GDK_BACKEND=x11`，请改用 `GDK_BACKEND=wayland paopao-cursor` 启动。
-- **全局交互（可选）**：如需启用全局按键与滚轮交互，使用 Hyprland Lua 配置时将下方一行加入 `hyprland.lua`（便携包请将路径替换为解压目录下 `linux-bridge/hyprland/paopao.lua` 的绝对路径）。该脚本会透传鼠标按键与滚轮事件，并绑定 `Alt+Shift+D` 用于暂停或恢复；若快捷键冲突，删除脚本末行即可。
+- **运行机制**：使用 [Hyprland IPC](https://wiki.hypr.land/ipc/) 获取光标位置及当前工作区的全屏状态；用GTK3 layer-shell 实现悬浮（命名空间为 `paopao-cursor`），无需配置窗口规则，也无需 `root` 或 `input` 组权限。
+- **连接排查**：若控制面板未能连接，请确认当前终端已继承 `HYPRLAND_INSTANCE_SIGNATURE`、`WAYLAND_DISPLAY` 和 `XDG_RUNTIME_DIR` 环境变量。若环境中设置过 `GDK_BACKEND=x11`，请改用 `GDK_BACKEND=wayland paopao-cursor` 启动。
+- **全局交互（可选）**：如需启用全局按键与滚轮交互，使用 Lua 配置时在 `hyprland.lua` 中加入以下内容（便携包请替换为解压目录下 `linux-bridge/hyprland/paopao.lua` 的绝对路径）。该脚本会透传鼠标按键与滚轮事件，并绑定 `Alt+Shift+D` 用于暂停或恢复；若快捷键冲突，删除脚本末行即可。
 
-```lua
-dofile("/usr/share/paopao-cursor/linux-bridge/hyprland/paopao.lua")
-```
+  ```lua
+  dofile("/usr/share/paopao-cursor/linux-bridge/hyprland/paopao.lua")
+  ```
 
-使用 hyprland.conf 时，改用 `source = /usr/share/paopao-cursor/linux-bridge/hyprland/paopao.conf`。两种配置只需加载一种。Hyprland 的暂停键由合成器配置管理，修改绑定后重新加载配置。桌面选点会透传点击，请选择桌面空白位置。
+  使用 `hyprland.conf` 时，改用 `source = /usr/share/paopao-cursor/linux-bridge/hyprland/paopao.conf`（两种配置只需加载其一）。Hyprland 的暂停键由合成器配置管理，修改绑定后需重新加载配置。桌面选点操作会透传点击，请选择桌面空白处。
 
-#### GNOME、KDE 和其他平台
+#### GNOME、KDE 与其他平台
 
-* **GNOME Shell 45–51**：在桌面端控制面板点击「安装 GNOME 扩展」，或手动复制 `linux-bridge/gnome-extension/` 至 `~/.local/share/gnome-shell/extensions/paopao-cursor@local` 后执行 `gnome-extensions enable paopao-cursor@local`（检测到旧版时点击「更新扩展」，首次安装或更新后注销重登生效）。
-* **KDE Plasma 6** 启动时自动载入位置脚本。X11 和 XWayland 能提供的鼠标按键会合并进位置数据。在原生 Wayland 窗口上需要额外启用 [KWin 按键插件](linux-bridge/kwin/buttons/README.md) 才能完整响应按键。
-* **GNOME** 仅在点击安装按钮后写入扩展，不改动全局扩展开关。纯 Wayland 会话需要加载随程序提供的新版扩展，才能让悬浮窗置顶并跟随全局鼠标。已有 XWayland 的会话可用 `GDK_BACKEND=wayland` 显式选择原生 Wayland。升级后需重新安装扩展并注销重登。滚轮监听取决于桌面是否向扩展或 KWin 脚本开放事件，可用时也会通过 XInput2 补充。
-* **macOS** 若滚轮或 Option+Shift+D 无响应，请检查系统的输入监控权限。macOS 和 KDE Wayland 上自定义标记保留原生指针。
+- **GNOME Shell 45–51**：在桌面端控制面板点击「安装 GNOME 扩展」，或手动将 `linux-bridge/gnome-extension/` 复制至 `~/.local/share/gnome-shell/extensions/paopao-cursor@local` 后执行 `gnome-extensions enable paopao-cursor@local`（检测到旧版时点击「更新扩展」）。程序仅在点击安装按钮后写入扩展，不会改动全局扩展开关；**首次安装、更新或软件升级后，均需重新安装扩展并注销重登生效**。纯 Wayland 会话需加载随程序提供的新版扩展，才能使悬浮窗置顶并跟随全局鼠标；已有 XWayland 的会话可通过 `GDK_BACKEND=wayland` 显式启用原生 Wayland。
+- **KDE Plasma 6**：启动时自动载入位置脚本。X11 与 XWayland 提供的鼠标按键事件会合并至位置数据中；在原生 Wayland 窗口上，需额外启用 [KWin 按键插件](linux-bridge/kwin/buttons/README.md) 才能完整响应按键。
+- **滚轮监听**：取决于桌面环境是否向扩展或 KWin 脚本开放事件；在支持的环境中，也会通过 XInput2 进行补充。
+- **macOS**：若滚轮或 `Option+Shift+D` 无响应，请检查系统的「输入监控」权限。macOS 与 KDE Wayland 环境下，自定义标记会保留原生指针。
 
 ### 6. 回归测试
+
 ```bash
 npm test
 cd src-tauri
@@ -200,7 +201,6 @@ cargo test --locked
 # Linux 完整测试需要 dbus-daemon、Xvfb、xauth
 env -u WAYLAND_DISPLAY xvfb-run -a cargo test --locked -- --include-ignored
 ```
-
 
 
 
